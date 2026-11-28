@@ -12,7 +12,7 @@ public sealed class ParserBenchmarksTests
     public void Parsers_ShouldReturn_Same_Matching_Model(int size)
     {
         var benchmarks = new ParserBenchmarks { GenerationSize = size };
-        benchmarks.Setup();
+        benchmarks.SetupWithSeed(20240426);
 
         var dynamicCore = benchmarks.DynamicCore();
         var predicateParser = benchmarks.PredicateParser();

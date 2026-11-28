@@ -15,7 +15,10 @@ internal static class BenchmarkCli
             return 2;
         }
 #endif
-        var summaries = BenchmarkSwitcher.FromAssembly(assembly).Run(args.Length == 0 ? ["--filter", "*"] : args);
+        var summaries = BenchmarkSwitcher.FromAssembly(assembly).Run(args.Length == 0 ? ["--filter", "*"] : args).ToArray();
+        if (summaries.Length == 0)
+            return args.Any(arg => arg.Split('=', 2)[0] is "--list" or "--info" or "--help" or "-h" or "--version") ? 0 : 1;
+
         return summaries.Any(s => s.HasCriticalValidationErrors || s.Reports.Any(r => !r.Success || r.ResultStatistics is null))
             ? 1
             : 0;

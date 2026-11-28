@@ -19,9 +19,13 @@ public class FlatBenchmarks
     ///     Global setup of private fields.
     /// </summary>
     [GlobalSetup]
-    public void Setup()
+    public void Setup() => SetupCore(seed: null);
+
+    public void SetupWithSeed(int seed) => SetupCore(seed);
+
+    private void SetupCore(int? seed)
     {
-        _model = new Faker<UnflatModel>()
+        var generator = new Faker<UnflatModel>()
             .RuleFor(x => x.InternalModel, y => new InternalModel
             {
                 Address = y.Address.FullAddress(),
@@ -31,8 +35,11 @@ public class FlatBenchmarks
             .RuleFor(x => x.IsEmailConfirmed, y => y.Random.Bool())
             .RuleFor(x => x.Email, y => y.Person.Email)
             .RuleFor(x => x.Phone, y => y.Phone.PhoneNumber())
-            .RuleFor(x => x.IsPhoneConfirmed, y => y.Random.Bool())
-            .Generate(1)
+            .RuleFor(x => x.IsPhoneConfirmed, y => y.Random.Bool());
+
+        if (seed is int value) generator.UseSeed(value);
+
+        _model = generator.Generate(1)
             .First();
     }
 

@@ -5,14 +5,14 @@ namespace Benchmarks.Tests.Unit.Flattening;
 
 /// <summary>
 ///     Checks that the reflection and the direct flattening of <see cref="FlatBenchmarks" /> are comparable.
-///     Both methods are public benchmark methods operating on model created by Setup (random data).
+///     Both methods are public benchmark methods operating on the same seeded model.
 /// </summary>
 public sealed class FlatBenchmarksTests
 {
     private static FlatBenchmarks Create()
     {
         var benchmarks = new FlatBenchmarks();
-        benchmarks.Setup();
+        benchmarks.SetupWithSeed(20240426);
         return benchmarks;
     }
 

@@ -1,11 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.InteropServices;
 using System.Text;
 using Benchmarks.Serializers.Models;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Order;
-using Bogus;
 
 namespace Benchmarks.Serializers.Json.Benchmarks;
 
@@ -15,11 +13,6 @@ namespace Benchmarks.Serializers.Json.Benchmarks;
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), ExcludeFromCodeCoverage]
 public partial class DeserializationBenchmark
 {
-    /// <summary>
-    ///     Static <see cref="Faker" /> for <see cref="SimpleModel" />.
-    /// </summary>
-    private readonly static Faker<SimpleModel> Faker = new();
-
     private byte[] _testBytes = [];
 
     private string _testString = string.Empty;
@@ -37,24 +30,15 @@ public partial class DeserializationBenchmark
     [GlobalSetup]
     public void Setup()
     {
-        var models = Faker
-            .RuleFor(model => model.TestBool, faker => faker.Random.Bool())
-            .RuleFor(model => model.TestInt, faker => faker.Random.Int())
-            .RuleFor(model => model.TestString, faker => faker.Name.FullName())
-            .Generate(CollectionSize);
+        var models = SerializerBenchmarkData.Create(CollectionSize);
 
         var sb = new StringBuilder();
         sb.Append('[');
-
-        var span = CollectionsMarshal.AsSpan(models);
-
-        for (var i = 0; i < span.Length - 1; i++)
+        for (var i = 0; i < models.Length; i++)
         {
-            sb.Append(span[i]);
-            sb.Append(',');
+            if (i > 0) sb.Append(',');
+            sb.Append(models[i]);
         }
-
-        sb.Append(span[^1]);
         sb.Append(']');
 
         _testString = sb.ToString();

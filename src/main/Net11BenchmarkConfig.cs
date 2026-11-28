@@ -21,8 +21,9 @@ internal sealed class Net11BenchmarkConfigAttribute : Attribute, IConfigSource
         foreach (var arg in args)
         {
             var option = arg.Split('=', 2)[0];
-            if (option.ToLowerInvariant() is "--inprocess" or "-i" or "--cli" or "--runtimes" or "-r" or "--corerun" ||
-                arg.StartsWith("nativeaot", StringComparison.OrdinalIgnoreCase))
+            // Any runtime override is unsupported, including NativeAOT. Do not inspect unrelated values (e.g. filters).
+            if (option.ToLowerInvariant() is "--inprocess" or "-i" or "--cli" or "--runtimes" or "-r" or "--corerun"
+                or "--clrversion" or "--monopath" or "--ilcompilerversion")
             {
                 return arg;
             }

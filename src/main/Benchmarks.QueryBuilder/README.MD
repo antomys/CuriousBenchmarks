@@ -8,8 +8,13 @@ Benchmarks were run with BenchmarkDotNet v0.15.1 on Windows 11 (.NET 9.0.6, X64 
 
 ## Bug fixes in the .NET 10/11 suite
 
-- The span-based query builders reserve space for UTF-8 percent encoding and separators. The old estimate could overflow the buffer for heavily escaped inputs, including Unicode and empty key/value pairs.
-- `QueryStringCreate` and `QueryStringCreateStack` now both use only the written prefix, without scanning for a NUL terminator. Escaping encodes input NULs as `%00`. The concatenation and URL-in-buffer variants no longer perform the redundant scan either.
+The span variants now size buffers for the exact UTF-8 percent-encoded output, including separators. They return only the written prefix, without scanning for NUL (input NULs become `%00`). Results from before this PR are not directly comparable for the variants below because their buffer handling changed.
+
+| Variant | Buffer path |
+|---|---|
+| `QueryStringCreate`, `QueryStringCreateStack`, `QueryCustomBuilder` | Stack for queries of up to 64 characters after escaping, otherwise a pooled buffer cleared on return. The benchmark uses the stack at 1, 2, and 5 pairs and the pool at 10. |
+| `LinqQuerySpanVer2` | Same threshold, but the buffer also holds the URL. The benchmark uses the stack at 1 and 2 pairs and the pool at 5 and 10. |
+| `QueryStringCreateConcat` | Escapes each key and value, then uses an exactly sized `string.Create` per pair and concatenates the results. No intermediate stack or pooled query buffer. |
 
 ## Benchmark Results (QueryCount = 1)
 

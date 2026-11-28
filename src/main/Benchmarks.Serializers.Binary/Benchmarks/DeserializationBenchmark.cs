@@ -1,12 +1,9 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.InteropServices;
-using System.Text;
 using Benchmark.Serializers.Models;
 using Benchmarks.Serializers.Models;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Order;
-using Bogus;
 
 namespace Benchmarks.Serializers.Binary.Benchmarks;
 
@@ -35,12 +32,7 @@ public partial class DeserializationBenchmark
     [GlobalSetup]
     public void Setup()
     {
-        var models = new Faker<SimpleModel>()
-            .RuleFor(model => model.TestBool, faker => faker.Random.Bool())
-            .RuleFor(model => model.TestInt, faker => faker.Random.Int())
-            .RuleFor(model => model.TestString, faker => faker.Name.FullName())
-            .Generate(CollectionSize)
-            .ToArray();
+        var models = SerializerBenchmarkData.Create(CollectionSize);
 
         _flatBufferBytes = Serializers.FlatBufferSerializeBytes(models);
         _memPackBytes = Serializers.MemoryPackSerializeBytes(models);

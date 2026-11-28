@@ -45,12 +45,19 @@ public class ParserBenchmarks
     ///     Setting private fields.
     /// </summary>
     [GlobalSetup]
-    public void Setup()
+    public void Setup() => SetupCore(seed: null);
+
+    public void SetupWithSeed(int seed) => SetupCore(seed);
+
+    private void SetupCore(int? seed)
     {
-        var faker = new Faker<TestModel>()
+        var generator = new Faker<TestModel>()
             .RuleFor(x => x.Id, faker => faker.Random.String2(10))
-            .RuleFor(x => x.Number, faker => faker.Random.Int())
-            .Generate(GenerationSize - 1);
+            .RuleFor(x => x.Number, faker => faker.Random.Int());
+
+        if (seed is int value) generator.UseSeed(value);
+
+        var faker = generator.Generate(GenerationSize - 1);
         
         faker.Add(new TestModel
         {

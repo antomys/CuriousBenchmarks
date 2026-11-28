@@ -1,4 +1,5 @@
-﻿using System.Runtime.Serialization;
+﻿using System.Globalization;
+using System.Runtime.Serialization;
 using System.Text.Json.Serialization;
 using MemoryPack;
 using MessagePack;
@@ -48,7 +49,7 @@ public partial class SimpleModel
         var boolValue = TestBool ? "true" : "false";
 
         return "{" +
-               $"\"{Fields.TestIntField}\":{TestInt}," +
+               $"\"{Fields.TestIntField}\":{TestInt.ToString(CultureInfo.InvariantCulture)}," +
                $"\"{Fields.TestStringField}\":\"{TestString}\"," +
                $"\"{Fields.TestBoolField}\":{boolValue}" +
                "}";

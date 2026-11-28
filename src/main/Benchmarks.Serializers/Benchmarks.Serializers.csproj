@@ -8,6 +8,7 @@
 
     <ItemGroup>
         <PackageReference Include="Alexinea.ZeroFormatter"/>
+        <PackageReference Include="Bogus" />
         <PackageReference Include="Google.FlatBuffers" />
         <PackageReference Include="Jil" />
         <PackageReference Include="MemoryPack" />

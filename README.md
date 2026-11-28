@@ -244,6 +244,8 @@ Pages artifact (it refuses any output directory other than a `_name` folder in t
 
 Install the [.NET 11.0.100 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). It builds both target frameworks; the .NET 10 SDK is not required. To run the suites on both frameworks, install the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) alongside the .NET 11 runtime included with the SDK. Check `dotnet --list-runtimes` for both `Microsoft.NETCore.App 10.x` and `11.x`. For QueryBuilder, also install the matching ASP.NET Core shared frameworks (`Microsoft.AspNetCore.App 10.x` and `11.x`). BenchmarkDotNet is restored with the solution.
 
+Build suite Dockerfiles from the repository root. They retain the .NET 11 SDK so BenchmarkDotNet can compile its harness and include both shared frameworks for the selected target. Set `--build-arg DOTNET_VERSION=11.0` to target .NET 11 instead of the default .NET 10.
+
 ### Installation
 
 From a terminal:
@@ -272,7 +274,8 @@ The dry job checks that cases execute; use `--job short` for measurements. Bench
 
 ## Known limitations
 
-- BenchmarkDotNet 0.15.8 recognizes runtimes only through .NET 10. The `net11.0` suites fix the generated process to the out-of-process .NET 11 toolchain and disable parallel benchmark builds. Toolchain selectors (`--inProcess` / `-i`, `--cli`, `--runtimes` / `-r` including NativeAOT, and `--coreRun`) are rejected rather than silently overridden. Remove those options or use a `net10.0` suite build. CLI jobs such as `--job dry` still apply.
+- Benchmark runs with no summaries (for example, an unmatched filter or invalid arguments) exit non-zero. Informational requests (`--list`, `--info`, `--help` / `-h`, `--version`) can succeed without running benchmarks.
+- BenchmarkDotNet 0.15.8 recognizes runtimes only through .NET 10. The `net11.0` suites fix the generated process to the out-of-process .NET 11 toolchain and disable parallel benchmark builds. Toolchain selectors (`--inProcess` / `-i`, `--cli`, `--runtimes` / `-r` including NativeAOT, `--coreRun`, `--clrVersion`, `--monoPath`, and `--ilCompilerVersion`) are rejected rather than silently overridden. Remove those options or use a `net10.0` suite build. CLI jobs such as `--job dry` still apply.
 - QueryBuilder now uses `QueryHelpers` and `QueryBuilder` from the `Microsoft.AspNetCore.App` shared framework (ASP.NET Core 10 or 11, matching the TFM), rather than the `Microsoft.AspNetCore.Http.Extensions` 2.3.9 and `Microsoft.AspNetCore.WebUtilities` 9.0.14 packages. Keep that version change in mind when comparing results with older runs.
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

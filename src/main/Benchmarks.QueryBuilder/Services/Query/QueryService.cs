@@ -16,10 +16,14 @@ public static class QueryService
 
     private readonly static StringBuilder StringBuilder = new();
 
-    private static int GetEscapedQueryCapacity(Dictionary<string, string> query) =>
-        // Up to three UTF-8 bytes per UTF-16 code unit, three chars per escaped byte,
-        // and two separators ('?' or '&', and '=') per pair.
-        query.Sum(pair => checked(9 * (pair.Key.Length + pair.Value.Length) + 2));
+    private static int GetEscapedQueryLength(Dictionary<string, string> query)
+    {
+        var length = 0;
+        foreach (var (key, value) in query)
+            length = checked(length + QueryBuffer.GetPairLength(key, value));
+
+        return length;
+    }
 
     /// <summary>
     ///     Constructs query from dictionary using method 'QueryHelpers.AddQueryString'.
@@ -86,7 +90,6 @@ public static class QueryService
 
     /// <summary>
     ///     Constructs query from <see cref="QueryBuilder" /> using QueryBuilder and it's inside 'ToString()'.
-    ///     Note: No escaping special chars!
     /// </summary>
     /// <param name="url">Input string url.</param>
     /// <param name="queryBuilder"><see cref="QueryCustomBuilder" /> of queries.</param>
@@ -164,7 +167,7 @@ public static class QueryService
             var escapedKey = System.Uri.EscapeDataString(key);
             var escapedValue = System.Uri.EscapeDataString(value);
 
-            resultStr += string.Create(escapedKey.Length + escapedValue.Length + 2, (escapedKey, escapedValue, index), (span, tuple) =>
+            resultStr += string.Create(checked(escapedKey.Length + escapedValue.Length + 2), (escapedKey, escapedValue, index), (span, tuple) =>
             {
                 var (k, v, innerIndex) = tuple;
                 var internalIndex = 0;
@@ -195,13 +198,13 @@ public static class QueryService
     {
         if (queryDictionary.Count is 0) return url;
 
-        var queryLength = GetEscapedQueryCapacity(queryDictionary);
+        var queryLength = GetEscapedQueryLength(queryDictionary);
 
-        var isStackAlloc = queryLength <= 64;
+        var isStackAlloc = queryLength <= QueryBuffer.StackLimit;
         var currentPosition = 0;
 
         var array = isStackAlloc ? null : ArrayPool<char>.Shared.Rent(queryLength);
-        var resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
+        Span<char> resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
 
         try
         {
@@ -240,13 +243,13 @@ public static class QueryService
     {
         if (queryDictionary.Count is 0) return url;
 
-        var queryLength = GetEscapedQueryCapacity(queryDictionary);
+        var queryLength = GetEscapedQueryLength(queryDictionary);
 
-        var isStackAlloc = queryLength <= 64;
+        var isStackAlloc = queryLength <= QueryBuffer.StackLimit;
         var currentPosition = 0;
 
         var array = isStackAlloc ? null : ArrayPool<char>.Shared.Rent(queryLength);
-        var resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
+        Span<char> resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
 
         try
         {
@@ -285,13 +288,13 @@ public static class QueryService
     {
         if (queryDictionary.Count is 0) return url;
 
-        var globalLength = checked(url.Length + GetEscapedQueryCapacity(queryDictionary));
+        var globalLength = checked(url.Length + GetEscapedQueryLength(queryDictionary));
 
-        var isStackAlloc = globalLength <= 64;
+        var isStackAlloc = globalLength <= QueryBuffer.StackLimit;
         var currentPosition = 0;
 
         var array = isStackAlloc ? null : ArrayPool<char>.Shared.Rent(globalLength);
-        var resultSpan = isStackAlloc ? stackalloc char[globalLength] : array;
+        Span<char> resultSpan = isStackAlloc ? stackalloc char[globalLength] : array;
 
         try
         {

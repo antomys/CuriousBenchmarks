@@ -19,6 +19,8 @@
 
 ## Reasons and Introduction
 
+All libraries serialize identical data for a given collection size. The setup generates one Bogus dataset with seed `20240426` and copies its values to the JsonSrcGen model. Deserialization starts with the same seeded records for both string and UTF-8 payloads.
+
 We need to choose the fastest and most memory-efficient JSON library for both serialization and deserialization scenarios, covering binary (UTF‑8 byte arrays) and text (strings) payloads. Libraries compared include:
 
 * **Source-generated** System.Text.Json and JsonSrcGen

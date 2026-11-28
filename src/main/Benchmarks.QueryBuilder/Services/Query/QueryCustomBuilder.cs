@@ -6,7 +6,7 @@ namespace Benchmarks.QueryBuilder.Services.Query;
 /// <inheritdoc />
 public sealed class QueryCustomBuilder : IReadOnlyCollection<KeyValuePair<string, string>>
 {
-    private readonly IList<KeyValuePair<string, string>> _valuePairs;
+    private readonly List<KeyValuePair<string, string>> _valuePairs;
 
     /// <summary>
     ///     Constructor.
@@ -22,13 +22,11 @@ public sealed class QueryCustomBuilder : IReadOnlyCollection<KeyValuePair<string
     /// <param name="parameters">Collection of KeyValuePairs.</param>
     public QueryCustomBuilder(IReadOnlyCollection<KeyValuePair<string, string>> parameters)
     {
-        Count += parameters.Sum(pair => pair.Key.Length + pair.Value.Length);
-
         _valuePairs = new List<KeyValuePair<string, string>>(parameters);
     }
 
     /// <inheritdoc />
-    public int Count { get; private set; }
+    public int Count => _valuePairs.Count;
 
     /// <inheritdoc />
     public IEnumerator<KeyValuePair<string, string>> GetEnumerator()
@@ -49,14 +47,8 @@ public sealed class QueryCustomBuilder : IReadOnlyCollection<KeyValuePair<string
     /// <param name="values">Collection of values.</param>
     public void Add(string key, IEnumerable<string> values)
     {
-        Count += key.Length;
-
         foreach (var value in values)
-        {
-            Count += value.Length;
-
-            _valuePairs.Add(KeyValuePair.Create(key, value));
-        }
+            Add(key, value);
     }
 
     /// <summary>
@@ -66,8 +58,6 @@ public sealed class QueryCustomBuilder : IReadOnlyCollection<KeyValuePair<string
     /// <param name="value">Value.</param>
     public void Add(string key, string value)
     {
-        Count += key.Length + value.Length;
-
         _valuePairs.Add(KeyValuePair.Create(key, value));
     }
 
@@ -76,13 +66,15 @@ public sealed class QueryCustomBuilder : IReadOnlyCollection<KeyValuePair<string
     {
         if (Count is 0) return string.Empty;
 
-        var queryLength = Count * 2;
+        var queryLength = 0;
+        foreach (var (key, value) in _valuePairs)
+            queryLength = checked(queryLength + QueryBuffer.GetPairLength(key, value));
 
-        var isStackAlloc = queryLength <= 64;
+        var isStackAlloc = queryLength <= QueryBuffer.StackLimit;
         var currentPosition = 0;
 
         var array = isStackAlloc ? null : ArrayPool<char>.Shared.Rent(queryLength);
-        var resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
+        Span<char> resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
 
         try
         {
@@ -106,15 +98,11 @@ public sealed class QueryCustomBuilder : IReadOnlyCollection<KeyValuePair<string
                 currentPosition += escapedValue.Length;
             }
 
-            var endIndex = resultSpan.IndexOf('\0');
-
-            return endIndex is -1
-                ? resultSpan[..currentPosition].ToString()
-                : resultSpan[..(endIndex > currentPosition ? currentPosition : endIndex)].ToString();
+            return resultSpan[..currentPosition].ToString();
         }
         finally
         {
-            if (array is not null) ArrayPool<char>.Shared.Return(array);
+            if (array is not null) ArrayPool<char>.Shared.Return(array, clearArray: true);
         }
     }
 }
