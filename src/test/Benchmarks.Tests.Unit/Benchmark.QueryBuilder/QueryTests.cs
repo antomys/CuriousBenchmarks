@@ -11,8 +11,6 @@ public sealed class QueryTests
 {
     private const string DefaultUrl = "http://localhost";
 
-    private readonly static Faker Faker = new();
-
     /// <summary>
     ///     Testing of method <see cref="QueryService.QueryDictionary" />.
     /// </summary>
@@ -193,12 +191,23 @@ public sealed class QueryTests
         Assert.Equal(expectedQuery, actualQuery);
     }
 
-    [Fact]
-    public void QueryStringCreate_PreservesUrlWhenQueryExactlyFillsBuffer()
+    [Theory, InlineData(0), InlineData(1), InlineData(100)]
+    public void SpanQueryVariants_EncodeEscapedCharactersAndKeepSeparators(int repetitions)
     {
-        var query = new Dictionary<string, string> { ["a"] = "b" };
+        var key = new string(' ', repetitions);
+        var value = string.Concat(Enumerable.Repeat("界😀\0", repetitions));
+        var query = new QueryDictionary(2);
+        query.TryAdd(key, value);
+        if (repetitions > 0) query.TryAdd("&", "=");
 
-        Assert.Equal(DefaultUrl + "?a=b", QueryService.QueryStringCreate(DefaultUrl, query));
+        var expected = DefaultUrl + "?" + string.Concat(Enumerable.Repeat("%20", repetitions)) + "=" +
+                       string.Concat(Enumerable.Repeat("%E7%95%8C%F0%9F%98%80%00", repetitions)) +
+                       (repetitions > 0 ? "&%26=%3D" : "");
+
+        Assert.Equal(expected, QueryService.QueryStringCreate(DefaultUrl, query));
+        Assert.Equal(expected, QueryService.QueryStringCreateStack(DefaultUrl, query));
+        Assert.Equal(expected, QueryService.LinqQuerySpanVer2(DefaultUrl, query));
+        Assert.Equal(expected, QueryService.QueryStringCreateConcat(DefaultUrl, query));
     }
 
     /// <summary>
@@ -277,9 +286,10 @@ public sealed class QueryTests
     {
         var dictionary = new Dictionary<string, string>(size);
 
+        var faker = new Faker { Random = new Randomizer(420) };
         for (var i = 0; i < size; i++)
         {
-            var (testKey, testValue) = (Faker.Name.FirstName(), Faker.Name.LastName());
+            var (testKey, testValue) = (faker.Name.FirstName(), faker.Name.LastName());
 
             dictionary.TryAdd(testKey, testValue);
         }
@@ -291,9 +301,10 @@ public sealed class QueryTests
     {
         var dictionary = new QueryDictionary(size);
 
+        var faker = new Faker { Random = new Randomizer(420) };
         for (var i = 0; i < size; i++)
         {
-            var (testKey, testValue) = (Faker.Name.FirstName(), Faker.Name.LastName());
+            var (testKey, testValue) = (faker.Name.FirstName(), faker.Name.LastName());
 
             dictionary.TryAdd(testKey, testValue);
         }
@@ -305,9 +316,10 @@ public sealed class QueryTests
     {
         var nameValueCollection = new NameValueCollection(size);
 
+        var faker = new Faker { Random = new Randomizer(420) };
         for (var i = 0; i < size; i++)
         {
-            var (testKey, testValue) = (Faker.Name.FirstName(), Faker.Name.LastName());
+            var (testKey, testValue) = (faker.Name.FirstName(), faker.Name.LastName());
 
             if (nameValueCollection.Get(testKey) is not null) continue;
             nameValueCollection.Add(testKey, testValue);
@@ -320,9 +332,10 @@ public sealed class QueryTests
     {
         var dictionary = new Dictionary<string, string>(size);
 
+        var faker = new Faker { Random = new Randomizer(420) };
         for (var i = 0; i < size; i++)
         {
-            var (testKey, testValue) = (Faker.Name.FirstName(), Faker.Name.LastName());
+            var (testKey, testValue) = (faker.Name.FirstName(), faker.Name.LastName());
 
             dictionary.TryAdd(testKey, testValue);
         }
@@ -334,9 +347,10 @@ public sealed class QueryTests
     {
         var dictionary = new Dictionary<string, string>(size);
 
+        var faker = new Faker { Random = new Randomizer(420) };
         for (var i = 0; i < size; i++)
         {
-            var (testKey, testValue) = (Faker.Name.FirstName(), Faker.Name.LastName());
+            var (testKey, testValue) = (faker.Name.FirstName(), faker.Name.LastName());
 
             dictionary.TryAdd(testKey, testValue);
         }
@@ -348,9 +362,10 @@ public sealed class QueryTests
     {
         var dictionary = new Dictionary<string, string>(size);
 
+        var faker = new Faker { Random = new Randomizer(420) };
         for (var i = 0; i < size; i++)
         {
-            var (testKey, testValue) = (Faker.Name.FirstName(), Faker.Name.LastName());
+            var (testKey, testValue) = (faker.Name.FirstName(), faker.Name.LastName());
 
             dictionary.TryAdd(testKey, testValue);
         }

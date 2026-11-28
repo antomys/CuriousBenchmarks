@@ -11,3 +11,4 @@ USER app
 RUN dotnet build -c Release -f "$TargetFrameworks"
 RUN ln -s "bin/Release/$TargetFrameworks/Benchmarks.Serializers.Binary" benchmark
 ENTRYPOINT ["./benchmark"]
+CMD ["--filter", "*"]

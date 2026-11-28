@@ -1,4 +1,4 @@
-﻿using Benchmarks.Serializers.Json.Extensions;
+using Benchmarks.Serializers.Json.Extensions;
 using Benchmarks.Tests.Unit.Benchmark.Serializers.Models;
 using FluentAssertions;
 
@@ -16,16 +16,14 @@ public class NetJsonTests
     public void NetJsonDeserialize_Returns_ValidModels()
     {
         // Arrange
-        var expectedString = TestsBase.GetTestString();
         var expectedModels = TestsBase.GetTestModels();
 
         // Act
-        var actualString = NetJSON.NetJSON.Serialize(expectedModels);
+        var actualString = TestsBase.GetTestString();
         var actualModels = NetJSON.NetJSON.Deserialize<ICollection<TestModel>>(actualString, JsonServiceExtensions.NetJsonOptions);
 
         // Assert
         actualModels.Should().BeEquivalentTo(expectedModels);
-        actualString.Should().BeEquivalentTo(expectedString);
     }
 
     /// <summary>
@@ -35,14 +33,12 @@ public class NetJsonTests
     public void NetJsonSerialize_Returns_ValidStringModels()
     {
         // Arrange
-        var expectedString = TestsBase.GetTestString();
         var expectedModels = TestsBase.GetTestModels();
 
         // Act
         var actualString = NetJSON.NetJSON.Serialize(expectedModels, JsonServiceExtensions.NetJsonOptions);
 
-        // // Assert
-        Assert.Equal(expectedString, actualString);
-        actualString.Should().BeEquivalentTo(expectedString);
+        // Assert
+        TestsBase.AssertSerializedModels(actualString);
     }
 }

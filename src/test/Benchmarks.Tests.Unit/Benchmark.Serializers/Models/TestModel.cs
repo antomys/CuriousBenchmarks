@@ -1,4 +1,5 @@
-﻿using System.Runtime.Serialization;
+using System.Globalization;
+using System.Runtime.Serialization;
 using System.Text.Json.Serialization;
 using NetJSON;
 using Newtonsoft.Json;
@@ -114,18 +115,8 @@ public class TestModel
 
     public override string ToString()
     {
-        return "{" +
-               $"\"{TestStringFieldName}\":\"{TestString}\"," +
-               $"\"{TestIntFieldName}\":{TestInt}," +
-               $"\"{TestDoubleFieldName}\":{TestDouble}," +
-               $"\"{TestFloatFieldName}\":{TestFloat}," +
-               $"\"{TestUIntFieldName}\":{TestUInt}," +
-               $"\"{TestCharFieldName}\":\"{TestChar}\"," +
-               $"\"{TestByteFieldName}\":{TestByte}," +
-               $"\"{TestShortFieldName}\":{TestShort}," +
-               $"\"{TestUShortFieldName}\":{TestUShort}," +
-               $"\"{TestLongFieldName}\":{TestLong}," +
-               $"\"{TestULongFieldName}\":{TestULong}" +
-               "}";
+        return string.Create(CultureInfo.InvariantCulture, $$"""
+            {"{{TestStringFieldName}}":"{{TestString}}","{{TestIntFieldName}}":{{TestInt}},"{{TestDoubleFieldName}}":{{TestDouble}},"{{TestFloatFieldName}}":{{TestFloat}},"{{TestUIntFieldName}}":{{TestUInt}},"{{TestCharFieldName}}":"{{TestChar}}","{{TestByteFieldName}}":{{TestByte}},"{{TestShortFieldName}}":{{TestShort}},"{{TestUShortFieldName}}":{{TestUShort}},"{{TestLongFieldName}}":{{TestLong}},"{{TestULongFieldName}}":{{TestULong}}}
+            """);
     }
 }

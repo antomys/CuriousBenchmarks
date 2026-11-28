@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using Benchmarks.Tests.Unit.Benchmark.Serializers.Models;
 using FluentAssertions;
 using Utf8Json;
@@ -34,15 +34,13 @@ public sealed class Utf8JsonTests
     public void Utf8JsonSerialize_Returns_ValidString()
     {
         // Arrange
-        var expectedString = TestsBase.GetTestString();
         var expectedModels = TestsBase.GetTestModels();
 
         // Act
         var actualString = Encoding.UTF8.GetString(JsonSerializer.Serialize(expectedModels));
 
         // Assert
-        Assert.Equal(expectedString, actualString);
-        actualString.Should().BeEquivalentTo(expectedString);
+        TestsBase.AssertSerializedModels(actualString);
     }
 
     /// <summary>
@@ -52,7 +50,7 @@ public sealed class Utf8JsonTests
     public void Utf8JsonDeserializeBytes_Returns_ValidModels()
     {
         // Arrange
-        var expectedBytes = TestsBase.GetTestString();
+        var expectedBytes = TestsBase.GetTestBytes();
         var expectedModels = TestsBase.GetTestModels();
 
         // Act
@@ -69,13 +67,12 @@ public sealed class Utf8JsonTests
     public void Utf8JsonBytesSerializeBytes_Returns_ValidString()
     {
         // Arrange
-        var expectedBytes = TestsBase.GetTestBytes();
         var expectedModels = TestsBase.GetTestModels();
 
         // Act
         var actualBytes = JsonSerializer.Serialize(expectedModels);
 
         // Assert
-        actualBytes.Should().BeEquivalentTo(expectedBytes);
+        TestsBase.AssertSerializedModels(actualBytes);
     }
 }

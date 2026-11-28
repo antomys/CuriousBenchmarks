@@ -24,10 +24,12 @@
     so the build output and deps.json point at the patched copy. Pure managed MSBuild inline task: no
     runtime detours, works on Windows/Linux/macOS (x64 and arm64).
 
-    Imported from the repository Directory.Build.props.
+    Imported from the repository Directory.Build.props, including in BenchmarkDotNet's generated harness.
+    The harness resolves its own runtime assets and otherwise copies the original Jil.dll from NuGet,
+    even when the suite output already contains the patch. Keep the props import enabled for the harness;
+    do not skip the import to remove the repository's default TargetFrameworks. BDN selects its build TFM.
   -->
   <PropertyGroup>
-    <_JilNet9PatchTargetsFile>$(MSBuildThisFileFullPath)</_JilNet9PatchTargetsFile>
     <JilNet9PatchPackageVersion>2.17.0</JilNet9PatchPackageVersion>
     <JilNet9PatchPathInPackage>lib/netstandard2.0/Jil.dll</JilNet9PatchPathInPackage>
     <JilNet9PatchSourceSha256>8D0A0F66C3D6A85D5F44A79174A3C46713E89BBA0EB326FCC16534EF988EE7DF</JilNet9PatchSourceSha256>
@@ -60,6 +62,17 @@
         {
             Log.LogError("Jil .NET 9+ patch: '{0}' has SHA-256 {1}, expected {2}. Refusing to patch an unvalidated binary.", SourcePath, actual, ExpectedSourceSha256);
             return false;
+        }
+        // Timestamps are not proof that the generated copy still contains the patch.
+        if (File.Exists(DestinationPath))
+        {
+            using (var sha = SHA256.Create())
+            using (var stream = File.OpenRead(DestinationPath))
+            {
+                actual = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+            }
+            if (string.Equals(actual, ExpectedPatchedSha256, StringComparison.OrdinalIgnoreCase))
+                return true;
         }
         for (int i = 0; i < original.Length; i++)
         {
@@ -112,9 +125,7 @@
   <!-- The condition is evaluated before this target's dependencies run, so _ResolveJilNet9PatchInputs is listed
        ahead of it in UseJilNet9PatchedAssembly instead of in DependsOnTargets here. -->
   <Target Name="_WriteJilNet9PatchedAssembly"
-          Condition="'@(_JilNet9PatchSource)' != ''"
-          Inputs="@(_JilNet9PatchSource);$(_JilNet9PatchTargetsFile)"
-          Outputs="$(_JilNet9PatchDestination)">
+          Condition="'@(_JilNet9PatchSource)' != ''">
     <PatchJilTimeSpanFromSeconds SourcePath="@(_JilNet9PatchSource->'%(FullPath)')"
                                  DestinationPath="$(_JilNet9PatchDestination)"
                                  ExpectedSourceSha256="$(JilNet9PatchSourceSha256)"

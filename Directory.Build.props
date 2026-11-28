@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup Condition="('$(TargetFramework)' == 'net10.0' or '$(TargetFramework)' == 'net11.0') and Exists('$(MSBuildProjectDirectory)/Program.cs')">
+    <Compile Include="$(MSBuildThisFileDirectory)src/main/BenchmarkCli.cs" Link="BenchmarkCli.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)src/main/AllocationBenchmarkConfig.cs" Link="AllocationBenchmarkConfig.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net11.0' and Exists('$(MSBuildProjectDirectory)/Program.cs')">

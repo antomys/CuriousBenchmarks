@@ -6,6 +6,11 @@ To compare various query-string construction strategies in our `QueryBuilder` li
 ## Overview
 Benchmarks were run with BenchmarkDotNet v0.15.1 on Windows 11 (.NET 9.0.6, X64 RyuJIT AVX2). We measured mean execution time (ns), operations per second (M ops/sec), and bytes allocated per operation for each method, using QueryCount settings of 1, 2, 5, and 10.
 
+## Bug fixes in the .NET 10/11 suite
+
+- The span-based query builders reserve space for UTF-8 percent encoding and separators. The old estimate could overflow the buffer for heavily escaped inputs, including Unicode and empty key/value pairs.
+- `QueryStringCreate` and `QueryStringCreateStack` now both use only the written prefix, without scanning for a NUL terminator. Escaping encodes input NULs as `%00`. The concatenation and URL-in-buffer variants no longer perform the redundant scan either.
+
 ## Benchmark Results (QueryCount = 1)
 
 | Method                    | Mean (ns) | Ops/sec (M) | Allocated (B) | Ratio vs Dictionary |

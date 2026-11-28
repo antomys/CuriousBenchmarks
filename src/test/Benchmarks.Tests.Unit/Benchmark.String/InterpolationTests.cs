@@ -8,7 +8,7 @@ namespace Benchmarks.Tests.Unit.Benchmark.String;
 /// </summary>
 public sealed class InterpolationTests
 {
-    private readonly static Faker Faker = new();
+    private readonly Faker _faker = new() { Random = new Randomizer(420) };
 
     /// <summary>
     ///     Test of 'InterpolationService.Interpolate' method.
@@ -17,8 +17,8 @@ public sealed class InterpolationTests
     public void Interpolate_Returns_RightString()
     {
         // Arrange
-        var firstValue = Faker.Random.String2(20);
-        var secondValue = Faker.Random.String2(20);
+        var firstValue = _faker.Random.String2(20);
+        var secondValue = _faker.Random.String2(20);
         var expectedString = $"{firstValue}{secondValue}";
 
         // Act
@@ -35,8 +35,8 @@ public sealed class InterpolationTests
     public void Concat_Returns_RightString()
     {
         // Arrange
-        var firstValue = Faker.Random.String2(20);
-        var secondValue = Faker.Random.String2(20);
+        var firstValue = _faker.Random.String2(20);
+        var secondValue = _faker.Random.String2(20);
         var expectedString = $"{firstValue}{secondValue}";
 
         // Act
@@ -53,8 +53,8 @@ public sealed class InterpolationTests
     public void Create_Returns_RightString()
     {
         // Arrange
-        var firstValue = Faker.Random.String2(20);
-        var secondValue = Faker.Random.String2(20);
+        var firstValue = _faker.Random.String2(20);
+        var secondValue = _faker.Random.String2(20);
         var expectedString = $"{firstValue}{secondValue}";
 
         // Act
@@ -71,8 +71,8 @@ public sealed class InterpolationTests
     public void Format_Returns_RightString()
     {
         // Arrange
-        var firstValue = Faker.Random.String2(20);
-        var secondValue = Faker.Random.String2(20);
+        var firstValue = _faker.Random.String2(20);
+        var secondValue = _faker.Random.String2(20);
         var expectedString = $"{firstValue}{secondValue}";
 
         // Act
@@ -89,8 +89,8 @@ public sealed class InterpolationTests
     public void StringBuilderAppend_Returns_RightString()
     {
         // Arrange
-        var firstValue = Faker.Random.String2(20);
-        var secondValue = Faker.Random.String2(20);
+        var firstValue = _faker.Random.String2(20);
+        var secondValue = _faker.Random.String2(20);
         var expectedString = $"{firstValue}{secondValue}";
 
         // Act
@@ -107,8 +107,8 @@ public sealed class InterpolationTests
     public void StaticStringBuilderAppend_Returns_RightString()
     {
         // Arrange
-        var firstValue = Faker.Random.String2(20);
-        var secondValue = Faker.Random.String2(20);
+        var firstValue = _faker.Random.String2(20);
+        var secondValue = _faker.Random.String2(20);
         var expectedString = $"{firstValue}{secondValue}";
 
         // Act

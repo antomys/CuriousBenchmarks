@@ -1,4 +1,4 @@
-﻿using Benchmarks.Tests.Unit.Benchmark.Serializers.Models;
+using Benchmarks.Tests.Unit.Benchmark.Serializers.Models;
 using FluentAssertions;
 using SpanJson;
 
@@ -33,15 +33,13 @@ public sealed class SpanJsonTests
     public void SpanJsonSerialize_Returns_ValidString()
     {
         // Arrange
-        var expectedString = TestsBase.GetTestString();
         var expectedModels = TestsBase.GetTestModels();
 
         // Act
         var actualString = JsonSerializer.Generic.Utf16.Serialize(expectedModels);
 
         // Assert
-        Assert.Equal(expectedString, actualString);
-        actualString.Should().BeEquivalentTo(expectedString);
+        TestsBase.AssertSerializedModels(actualString);
     }
 
     /// <summary>

@@ -16,6 +16,21 @@ internal sealed class Net11BenchmarkConfigAttribute : Attribute, IConfigSource
 {
     public IConfig Config { get; }
 
+    public static string? GetUnsupportedArgument(string[] args)
+    {
+        foreach (var arg in args)
+        {
+            var option = arg.Split('=', 2)[0];
+            if (option.ToLowerInvariant() is "--inprocess" or "-i" or "--cli" or "--runtimes" or "-r" or "--corerun" ||
+                arg.StartsWith("nativeaot", StringComparison.OrdinalIgnoreCase))
+            {
+                return arg;
+            }
+        }
+
+        return null;
+    }
+
     public Net11BenchmarkConfigAttribute()
     {
         var sdk = CsProjCoreToolchain.From(new NetCoreAppSettings("net11.0", null, ".NET 11.0"));

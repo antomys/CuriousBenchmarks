@@ -16,6 +16,11 @@ public static class QueryService
 
     private readonly static StringBuilder StringBuilder = new();
 
+    private static int GetEscapedQueryCapacity(Dictionary<string, string> query) =>
+        // Up to three UTF-8 bytes per UTF-16 code unit, three chars per escaped byte,
+        // and two separators ('?' or '&', and '=') per pair.
+        query.Sum(pair => checked(9 * (pair.Key.Length + pair.Value.Length) + 2));
+
     /// <summary>
     ///     Constructs query from dictionary using method 'QueryHelpers.AddQueryString'.
     ///     Note: No escaping special chars!
@@ -154,14 +159,10 @@ public static class QueryService
 
         var index = 0;
 
-        var globalLength = 0;
-
         foreach (var (key, value) in queryDictionary)
         {
             var escapedKey = System.Uri.EscapeDataString(key);
             var escapedValue = System.Uri.EscapeDataString(value);
-
-            globalLength += escapedKey.Length + escapedValue.Length + 2;
 
             resultStr += string.Create(escapedKey.Length + escapedValue.Length + 2, (escapedKey, escapedValue, index), (span, tuple) =>
             {
@@ -181,11 +182,7 @@ public static class QueryService
             index++;
         }
 
-        var endIndex = resultStr.IndexOf('\0');
-
-        return endIndex is -1
-            ? $"{url}{resultStr[..globalLength]}"
-            : $"{url}{resultStr[..(endIndex > globalLength ? endIndex : globalLength)]}";
+        return $"{url}{resultStr}";
     }
 
     /// <summary>
@@ -198,7 +195,7 @@ public static class QueryService
     {
         if (queryDictionary.Count is 0) return url;
 
-        var queryLength = queryDictionary.Sum(x => x.Key.Length + x.Value.Length) * 2;
+        var queryLength = GetEscapedQueryCapacity(queryDictionary);
 
         var isStackAlloc = queryLength <= 64;
         var currentPosition = 0;
@@ -241,9 +238,9 @@ public static class QueryService
     /// <returns>Constructed query string</returns>
     public static string QueryStringCreateStack(string url, QueryDictionary queryDictionary)
     {
-        if (queryDictionary.QueryLength is 0) return url;
+        if (queryDictionary.Count is 0) return url;
 
-        var queryLength = queryDictionary.Sum(x => x.Key.Length + x.Value.Length) * 2;
+        var queryLength = GetEscapedQueryCapacity(queryDictionary);
 
         var isStackAlloc = queryLength <= 64;
         var currentPosition = 0;
@@ -269,11 +266,8 @@ public static class QueryService
                 currentPosition += escapedValue.Length;
             }
 
-            var endIndex = resultSpan.IndexOf('\0');
-
-            return endIndex is -1
-                ? $"{url}{resultSpan[..currentPosition]}"
-                : $"{url}{resultSpan[..(endIndex > currentPosition ? currentPosition : endIndex)]}";
+            // Only the written prefix is initialized; stack and pooled memory need not be zeroed.
+            return $"{url}{resultSpan[..currentPosition]}";
         }
         finally
         {
@@ -291,7 +285,7 @@ public static class QueryService
     {
         if (queryDictionary.Count is 0) return url;
 
-        var globalLength = url.Length + queryDictionary.QueryLength * 2;
+        var globalLength = checked(url.Length + GetEscapedQueryCapacity(queryDictionary));
 
         var isStackAlloc = globalLength <= 64;
         var currentPosition = 0;
@@ -321,11 +315,7 @@ public static class QueryService
                 currentPosition += escapedValue.Length;
             }
 
-            var endIndex = resultSpan.IndexOf('\0');
-
-            return endIndex is -1
-                ? resultSpan[..currentPosition].ToString()
-                : resultSpan[..(endIndex > currentPosition ? currentPosition : endIndex)].ToString();
+            return resultSpan[..currentPosition].ToString();
         }
         finally
         {

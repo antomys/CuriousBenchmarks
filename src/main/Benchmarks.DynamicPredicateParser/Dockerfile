@@ -11,3 +11,4 @@ USER app
 RUN dotnet build -c Release -f "$TargetFrameworks"
 RUN ln -s "bin/Release/$TargetFrameworks/Benchmarks.DynamicPredicateParser" benchmark
 ENTRYPOINT ["./benchmark"]
+CMD ["--filter", "*"]
