@@ -19,14 +19,19 @@
     R: { key: 'R', label: 'Slower', long: 'Regression: slower than the previous run, beyond the noise band', cls: 'bad', icon: '\u25B2' },
     I: { key: 'I', label: 'Faster', long: 'Improvement: faster than the previous run, beyond the noise band', cls: 'good', icon: '\u25BC' },
     U: { key: 'U', label: 'Within noise', long: 'Unchanged: the difference is smaller than the noise band', cls: 'neutral', icon: '\u2248' },
-    N: { key: 'N', label: 'New', long: 'New: no earlier result to compare with', cls: 'info', icon: '\u2605' }
+    N: { key: 'N', label: 'New', long: 'New: no earlier result to compare with', cls: 'info', icon: '\u2605' },
+    X: { key: 'X', label: 'Unavailable', long: 'Unavailable: this run produced no measurement for the benchmark', cls: 'warn', icon: '!' }
   };
   var ALLOC_VERDICT = {
     R: { key: 'R', label: 'More memory', cls: 'bad', icon: '\u25B2' },
     I: { key: 'I', label: 'Less memory', cls: 'good', icon: '\u25BC' },
     U: { key: 'U', label: 'Same memory', cls: 'neutral', icon: '=' },
-    N: { key: 'N', label: 'New', cls: 'info', icon: '\u2605' }
+    N: { key: 'N', label: 'New', cls: 'info', icon: '\u2605' },
+    X: { key: 'X', label: 'Unavailable', cls: 'warn', icon: '!' }
   };
+  var VERDICT_CODES = ['R', 'I', 'U', 'N', 'X'];
+  var SMOKE_JOBS = ['dry'];
+  function isSmokeJob(job) { return SMOKE_JOBS.indexOf(String(job || '').toLowerCase()) >= 0; }
 
   function isNum(x) { return typeof x === 'number' && isFinite(x); }
 
@@ -50,20 +55,140 @@
     return o;
   }
 
-  /** Expands the compact row arrays of a run / latest file into objects (in place, idempotent). */
-  function normalize(doc) {
-    var fields = doc.fields;
-    (doc.groups || []).forEach(function (g) {
-      g.rows = (g.rows || []).map(function (r) {
-        var o = Array.isArray(r) ? rowFromArray(fields, r) : r;
-        o.suite = g.suite; o.os = g.os; o.tfm = g.tfm;
-        return o;
+  // ------------------------------------------------------------------ validation
+  // Everything fetched from data/ is treated as untrusted: shapes are checked, strings and numbers
+  // are coerced, identifiers that end up in URLs are allow-listed, and links must be https: or
+  // same-origin relative. Problems are collected in doc.issues (scripts/check-site.mjs fails on them).
+
+  var ID_RE = /^[A-Za-z0-9._-]{1,120}$/;
+  var NAME_RE = /^[A-Za-z0-9._+-]{1,80}$/;
+  var SHA_RE = /^[0-9a-f]{4,40}$/i;
+  var STR_FIELDS = { type: 1, method: 1, params: 1, v: 1, va: 1 };
+  var NUM_FIELDS = ['mean', 'error', 'stddev', 'median', 'alloc', 'gen0', 'gen1', 'gen2', 'prevMean', 'prevAlloc', 'thr'];
+
+  function str(x, max) { return x === null || x === undefined ? '' : String(x).slice(0, max || 500); }
+  function numOrNull(x) { return isNum(x) ? x : null; }
+  function isObj(x) { return x !== null && typeof x === 'object' && !Array.isArray(x); }
+  var ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+  /** Strict ISO-8601 timestamps only (Date parsing alone is lenient). */
+  function validDate(x) { return typeof x === 'string' && ISO_RE.test(x) && !isNaN(new Date(x).getTime()); }
+
+  /** https: absolute URLs or same-origin relative paths only; everything else -> null. */
+  function safeUrl(u) {
+    if (typeof u !== 'string' || !u || u.length > 2048) return null;
+    if (/[\u0000-\u001f\u007f\\\s]/.test(u)) return null;
+    if (/^https:\/\/[^/]/i.test(u)) {
+      try { var p = new URL(u); return p.protocol === 'https:' && !p.username && !p.password ? p.href : null; } catch (e) { return null; }
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(u) || u.slice(0, 2) === '//') return null;
+    return u;
+  }
+
+  function sanitizeIndex(raw) {
+    if (!isObj(raw) || !Array.isArray(raw.runs)) throw new Error('index.json: unexpected format (runs must be an array)');
+    var issues = [];
+    var runs = [];
+    raw.runs.forEach(function (r, i) {
+      if (!isObj(r) || typeof r.id !== 'string' || !ID_RE.test(r.id)) { issues.push('index.json: run #' + i + ' has an invalid id'); return; }
+      if (r.file !== 'runs/' + r.id + '.json') { issues.push('index.json: run ' + r.id + ' has an invalid file'); return; }
+      if (!validDate(r.timestamp)) { issues.push('index.json: run ' + r.id + ' has an invalid timestamp'); return; }
+      var c = isObj(r.counts) ? r.counts : {};
+      var counts = {};
+      ['cases', 'regressions', 'improvements', 'unchanged', 'new', 'unavailable', 'allocRegressions', 'allocImprovements', 'legs', 'plannedLegs', 'failedLegs', 'partialLegs', 'missingLegs', 'smokeLegs']
+        .forEach(function (k) { counts[k] = isNum(c[k]) && c[k] >= 0 ? Math.floor(c[k]) : (c[k] === null || c[k] === undefined ? null : (issues.push('index.json: run ' + r.id + ' counts.' + k + ' is not a number'), null)); });
+      ['runUrl', 'commitUrl'].forEach(function (k) { if (r[k] && !safeUrl(r[k])) issues.push('index.json: run ' + r.id + ' ' + k + ' is not an https/relative URL'); });
+      var list = function (a) { return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string' && NAME_RE.test(x); }) : []; };
+      runs.push({
+        id: r.id, file: r.file, timestamp: r.timestamp,
+        sha: SHA_RE.test(str(r.sha)) ? r.sha : '', sha7: SHA_RE.test(str(r.sha7)) ? r.sha7 : '',
+        runId: isNum(r.runId) ? r.runId : null, runAttempt: isNum(r.runAttempt) ? r.runAttempt : null,
+        runUrl: safeUrl(r.runUrl), commitUrl: safeUrl(r.commitUrl),
+        job: typeof r.job === 'string' && NAME_RE.test(r.job) ? r.job : null,
+        smoke: r.smoke === true, superseded: typeof r.superseded === 'string' && ID_RE.test(r.superseded) ? r.superseded : null,
+        sample: r.sample === true, note: r.note ? str(r.note, 1000) : null,
+        suites: list(r.suites), os: list(r.os), tfms: list(r.tfms), counts: counts
       });
     });
+    var suites = Array.isArray(raw.suites) ? raw.suites.filter(function (s) { var ok = typeof s === 'string' && NAME_RE.test(s); if (!ok) issues.push('index.json: invalid suite name'); return ok; }) : [];
+    var latest = runs.some(function (r) { return r.id === raw.latest; }) ? raw.latest : (runs[0] ? runs[0].id : null);
+    return { schema: raw.schema, updated: validDate(raw.updated) ? raw.updated : null, latest: latest, suites: suites, runs: runs, issues: issues };
+  }
+
+  function sanitizeRow(fields, r, g, issues, where) {
+    var o = {};
+    if (Array.isArray(r)) { for (var i = 0; i < fields.length; i++) o[fields[i]] = r[i]; }
+    else if (isObj(r)) { Object.keys(r).forEach(function (k) { o[k] = r[k]; }); }
+    else { issues.push(where + ': row is not an array'); return null; }
+    Object.keys(STR_FIELDS).forEach(function (k) { if (o[k] !== null && o[k] !== undefined && typeof o[k] !== 'string') { issues.push(where + ': ' + k + ' is not a string'); } o[k] = str(o[k]); });
+    NUM_FIELDS.forEach(function (k) { if (o[k] !== null && o[k] !== undefined && !isNum(o[k])) issues.push(where + ': ' + k + ' is not a number'); o[k] = numOrNull(o[k]); });
+    if (VERDICT_CODES.indexOf(o.v) < 0) { if (o.v) issues.push(where + ': unknown verdict ' + o.v); o.v = isNum(o.mean) ? 'N' : 'X'; }
+    if (VERDICT_CODES.indexOf(o.va) < 0) { if (o.va) issues.push(where + ': unknown alloc verdict ' + o.va); o.va = isNum(o.alloc) ? 'N' : 'X'; }
+    o.prev = isNum(o.prev) && o.prev >= 0 ? Math.floor(o.prev) : null;
+    o.suite = g.suite; o.os = g.os; o.tfm = g.tfm;
+    return o;
+  }
+
+  /** Validates a run / latest document and expands its compact row arrays into objects (in place, idempotent). */
+  function normalize(doc) {
+    if (!isObj(doc) || !Array.isArray(doc.groups)) throw new Error('data file: unexpected format (groups must be an array)');
+    if (doc._normalized) return doc;
+    var issues = doc.issues = [];
+    var fields = Array.isArray(doc.fields) && doc.fields.every(function (f) { return typeof f === 'string'; }) ? doc.fields : null;
+    if (!fields && doc.groups.some(function (g) { return g && Array.isArray(g.rows) && g.rows.some(Array.isArray); })) throw new Error('data file: fields missing');
+    doc.groups = doc.groups.filter(function (g, i) {
+      var ok = isObj(g) && typeof g.suite === 'string' && NAME_RE.test(g.suite) && typeof g.os === 'string' && NAME_RE.test(g.os) && typeof g.tfm === 'string' && NAME_RE.test(g.tfm);
+      if (!ok) issues.push('group #' + i + ' has an invalid suite/os/tfm');
+      return ok;
+    });
+    doc.groups.forEach(function (g) {
+      var where = g.suite + '/' + g.os + '/' + g.tfm;
+      ['arch', 'runtime', 'cpu', 'osVersion', 'bdn', 'runner', 'status', 'job', 'sha7', 'run'].forEach(function (k) { g[k] = g[k] === null || g[k] === undefined ? null : str(g[k], 200); });
+      if (g.sha7 && !SHA_RE.test(g.sha7)) { issues.push(where + ': invalid sha7'); g.sha7 = null; }
+      if (g.sha !== undefined && g.sha !== null && !SHA_RE.test(str(g.sha))) { issues.push(where + ': invalid sha'); g.sha = null; }
+      if (g.timestamp !== undefined && g.timestamp !== null && !validDate(g.timestamp)) { issues.push(where + ': invalid timestamp'); g.timestamp = null; }
+      if (!Array.isArray(g.rows)) { issues.push(where + ': rows missing'); g.rows = []; }
+      g.rows = g.rows.map(function (r) { return sanitizeRow(fields || [], r, g, issues, where); }).filter(Boolean);
+    });
+    doc.failures = (Array.isArray(doc.failures) ? doc.failures : []).filter(isObj).map(function (f) {
+      return { suite: str(f.suite, 80), os: str(f.os, 40), tfm: str(f.tfm, 40), status: str(f.status, 20), stage: str(f.stage, 40), message: str(f.message, 2000) };
+    });
+    doc.prevRuns = (Array.isArray(doc.prevRuns) ? doc.prevRuns : []).filter(function (p) { return typeof p === 'string' && ID_RE.test(p); });
+    doc._normalized = true;
     return doc;
   }
 
+  /** Validates a trends/<suite>.json document (in place). */
+  function sanitizeTrend(t) {
+    if (!isObj(t) || !Array.isArray(t.runs) || !isObj(t.series || {})) throw new Error('trend file: unexpected format');
+    var issues = t.issues = [];
+    t.series = t.series || {};
+    t.runs = t.runs.map(function (r, i) {
+      if (!isObj(r) || !validDate(r.timestamp)) issues.push('run #' + i + ' is invalid');
+      r = isObj(r) ? r : {};
+      return { id: str(r.id, 120), timestamp: validDate(r.timestamp) ? r.timestamp : null, sha7: SHA_RE.test(str(r.sha7)) ? r.sha7 : '', job: r.job ? str(r.job, 40) : null, sample: r.sample === true };
+    });
+    Object.keys(t.series).forEach(function (k) {
+      var legs = t.series[k];
+      if (!isObj(legs)) { issues.push(k + ': invalid series'); delete t.series[k]; return; }
+      Object.keys(legs).forEach(function (lk) {
+        legs[lk] = (Array.isArray(legs[lk]) ? legs[lk] : []).filter(function (p) {
+          var ok = Array.isArray(p) && isNum(p[0]) && p[0] >= 0 && p[0] < t.runs.length && Math.floor(p[0]) === p[0];
+          if (!ok) issues.push(k + ' ' + lk + ': invalid point');
+          return ok;
+        }).map(function (p) { return [p[0], numOrNull(p[1]), numOrNull(p[2]), numOrNull(p[3])]; });
+      });
+    });
+    return t;
+  }
+
   function caseKey(r) { return r.type + '|' + r.method + '|' + r.params; }
+  /** Inverse of caseKey: splits only at the first two separators, so parameters may contain "|". */
+  function splitCaseKey(key) {
+    var k = String(key), a = k.indexOf('|'), b = a < 0 ? -1 : k.indexOf('|', a + 1);
+    if (a < 0) return { type: k, method: '', params: '' };
+    if (b < 0) return { type: k.slice(0, a), method: k.slice(a + 1), params: '' };
+    return { type: k.slice(0, a), method: k.slice(a + 1, b), params: k.slice(b + 1) };
+  }
   function caseLabel(r, withType) {
     var s = (withType ? r.type + '.' : '') + r.method;
     return r.params ? s + ' (' + r.params + ')' : s;
@@ -127,14 +252,15 @@
   }
 
   function fmtDate(iso) {
-    if (!iso) return 'n/a';
+    if (!validDate(iso)) return 'n/a';
     var d = new Date(iso);
-    if (isNaN(d.getTime())) return iso;
+    if (isNaN(d.getTime())) return 'n/a';
     return d.toISOString().slice(0, 16).replace('T', ' ') + '\u00A0UTC';
   }
   function fmtDay(iso) {
+    if (!validDate(iso)) return 'n/a';
     var d = new Date(iso);
-    return isNaN(d.getTime()) ? String(iso) : d.toISOString().slice(0, 10);
+    return isNaN(d.getTime()) ? 'n/a' : d.toISOString().slice(0, 10);
   }
 
   function metricValue(r, metric) { return metric === 'alloc' ? r.alloc : r.mean; }
@@ -178,7 +304,7 @@
   }
 
   function countVerdicts(rows, field) {
-    var c = { R: 0, I: 0, U: 0, N: 0, total: rows.length };
+    var c = { R: 0, I: 0, U: 0, N: 0, X: 0, total: rows.length };
     rows.forEach(function (r) { var v = r[field || 'v']; if (c[v] !== undefined) c[v]++; else c.N++; });
     return c;
   }
@@ -188,7 +314,7 @@
     var cells = {};
     function cell(os, tfm) {
       var k = os + '|' + tfm;
-      return cells[k] || (cells[k] = { os: os, tfm: tfm, cases: 0, R: 0, I: 0, U: 0, N: 0, aR: 0, aI: 0, legs: 0, failed: 0, partial: 0 });
+      return cells[k] || (cells[k] = { os: os, tfm: tfm, cases: 0, R: 0, I: 0, U: 0, N: 0, X: 0, aR: 0, aI: 0, legs: 0, failed: 0, partial: 0 });
     }
     (groups || []).forEach(function (g) {
       var c = cell(g.os, g.tfm);
@@ -206,6 +332,39 @@
       if (!has) { var c = cell(f.os, f.tfm); c.legs++; c.failed++; }
     });
     return cells;
+  }
+
+  /**
+   * Cross-TFM / cross-OS comparisons are only meaningful between results of the same code and the
+   * same BenchmarkDotNet job. Among the latest groups of a suite (other axis fixed), the newest
+   * group defines the reference (sha + job); groups measured on another commit or job are "stale".
+   */
+  function comparableGroups(groups, suite, axis, fixedValue) {
+    var other = axis === 'tfm' ? 'os' : 'tfm';
+    var gs = (groups || []).filter(function (g) { return g.suite === suite && g[other] === fixedValue; });
+    var ref = null;
+    gs.forEach(function (g) { if (!ref || String(g.timestamp || '') > String(ref.timestamp || '')) ref = g; });
+    var fresh = [], stale = [];
+    gs.forEach(function (g) {
+      if (ref && (g.sha || null) === (ref.sha || null) && (g.job || null) === (ref.job || null)) fresh.push(g); else stale.push(g);
+    });
+    return { ref: ref, fresh: fresh, stale: stale };
+  }
+
+  /** Lowest value among >= 2 finite measurements (zero counts). Returns { best, winners[] } or null. */
+  function pickWinner(values, keys) {
+    var finite = [];
+    values.forEach(function (v, i) { if (isNum(v) && v >= 0) finite.push({ v: v, k: keys[i] }); });
+    if (finite.length < 2) return null;
+    var best = Math.min.apply(null, finite.map(function (x) { return x.v; }));
+    return { best: best, winners: finite.filter(function (x) { return x.v === best; }).map(function (x) { return x.k; }) };
+  }
+
+  /** value / reference; both zero -> 1; zero reference otherwise -> null (shown as n/a). */
+  function ratio(value, reference) {
+    if (!isNum(value) || !isNum(reference) || value < 0 || reference < 0) return null;
+    if (reference === 0) return value === 0 ? 1 : null;
+    return value / reference;
   }
 
   /**
@@ -257,24 +416,27 @@
   function trendData(trend, key, metric) {
     var series = (trend.series || {})[key] || {};
     var idx = metric === 'alloc' ? 3 : 1;
-    var labels = trend.runs.map(function (r) { return fmtDay(r.timestamp) + ' ' + r.sha7 + (r.sample ? ' (sample)' : ''); });
+    var labels = trend.runs.map(function (r) { return fmtDay(r.timestamp) + ' ' + r.sha7 + (r.job && r.job !== 'short' ? ' [' + r.job + ']' : '') + (r.sample ? ' (sample)' : ''); });
     var legs = Object.keys(series).sort(function (a, b) {
       var pa = a.split('|'), pb = b.split('|');
       return sortOs(pa[0], pb[0]) || sortTfm(pa[1], pb[1]);
     });
     var datasets = legs.map(function (lk) {
       var parts = lk.split('|');
+      var job = parts.slice(2).join('|');
       var data = trend.runs.map(function () { return null; });
       var errors = trend.runs.map(function () { return null; });
       series[lk].forEach(function (p) { data[p[0]] = p[idx]; errors[p[0]] = p[2]; });
-      return { leg: lk, os: parts[0], tfm: parts[1], label: osLabel(parts[0]) + ' \u00B7 ' + tfmLabel(parts[1]), color: OS_COLOR[parts[0]] || '#555', dashed: parts[1] === 'net10.0', data: data, errors: errors };
+      return { leg: lk, os: parts[0], tfm: parts[1], label: osLabel(parts[0]) + ' \u00B7 ' + tfmLabel(parts[1]) + (job ? ' \u00B7 ' + job + ' job' : ''), job: job || null, color: OS_COLOR[parts[0]] || '#555', dashed: parts[1] === 'net10.0', data: data, errors: errors };
     });
     return { labels: labels, datasets: datasets, runs: trend.runs };
   }
 
   var api = {
     OS_ORDER: OS_ORDER, TFM_ORDER: TFM_ORDER, OS_COLOR: OS_COLOR, TFM_COLOR: TFM_COLOR, PALETTE: PALETTE,
-    VERDICT: VERDICT, ALLOC_VERDICT: ALLOC_VERDICT, MIN_THRESHOLD_PCT: MIN_THRESHOLD_PCT,
+    VERDICT: VERDICT, ALLOC_VERDICT: ALLOC_VERDICT, VERDICT_CODES: VERDICT_CODES, MIN_THRESHOLD_PCT: MIN_THRESHOLD_PCT, isSmokeJob: isSmokeJob,
+    safeUrl: safeUrl, sanitizeIndex: sanitizeIndex, sanitizeTrend: sanitizeTrend, splitCaseKey: splitCaseKey,
+    comparableGroups: comparableGroups, pickWinner: pickWinner, ratio: ratio,
     isNum: isNum, sortOs: sortOs, sortTfm: sortTfm, osLabel: osLabel, tfmLabel: tfmLabel, shortSuite: shortSuite,
     normalize: normalize, caseKey: caseKey, caseLabel: caseLabel, flatten: flatten, uniq: uniq,
     fmtTime: fmtTime, fmtBytes: fmtBytes, fmtPct: fmtPct, fmtSignedTime: fmtSignedTime, fmtSignedBytes: fmtSignedBytes,

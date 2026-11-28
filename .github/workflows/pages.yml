@@ -29,19 +29,24 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test data scripts
+        run: node --test scripts/test/ingest.test.mjs
       - name: Validate site and data
         run: node scripts/check-site.mjs
       - name: Assemble site
         run: node scripts/build-site.mjs --out _site
       - name: Upload Pages artifact
-        if: ${{ github.event_name != 'pull_request' }}
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
         uses: actions/upload-pages-artifact@v5
         with:
           path: _site
 
   deploy:
     needs: build
-    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
+    # Deploy only when the build job (including the artifact upload) succeeded.
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -1,6 +1,6 @@
 {
- "schema": 1,
- "updated": "2026-11-28T19:03:13.320Z",
+ "schema": 2,
+ "updated": "2026-11-28T20:01:18.078Z",
  "latest": "20261128T185500Z_321c696",
  "suites": [
   "Benchmarks.CollectionSize",
@@ -20,6 +20,8 @@
    "runUrl": null,
    "commitUrl": null,
    "job": "short",
+   "smoke": false,
+   "superseded": null,
    "sample": true,
    "note": "Sample: real local BenchmarkDotNet run on a Windows laptop (Enum: short job, CollectionSize: dry job). Not CI data.",
    "suites": [
@@ -39,11 +41,15 @@
     "improvements": 6,
     "unchanged": 41,
     "new": 0,
+    "unavailable": 0,
     "allocRegressions": 0,
     "allocImprovements": 13,
     "legs": 4,
+    "plannedLegs": 4,
     "failedLegs": 0,
-    "partialLegs": 0
+    "partialLegs": 0,
+    "missingLegs": 0,
+    "smokeLegs": 2
    }
   },
   {
@@ -59,6 +65,8 @@
    "runUrl": null,
    "commitUrl": null,
    "job": "short",
+   "smoke": false,
+   "superseded": null,
    "sample": true,
    "note": "Sample baseline: synthetic modification of the local run (some cases scaled by 0.75x or 1.3x, some allocations by 1.5x) so that deltas render.",
    "suites": [
@@ -78,11 +86,15 @@
     "improvements": 0,
     "unchanged": 0,
     "new": 56,
+    "unavailable": 0,
     "allocRegressions": 0,
     "allocImprovements": 0,
     "legs": 4,
+    "plannedLegs": 4,
     "failedLegs": 0,
-    "partialLegs": 0
+    "partialLegs": 0,
+    "missingLegs": 0,
+    "smokeLegs": 2
    }
   }
  ]

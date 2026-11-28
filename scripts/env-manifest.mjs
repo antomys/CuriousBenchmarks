@@ -6,7 +6,7 @@
 // Usage:
 //   node scripts/env-manifest.mjs --out <dir>/manifest.json --suite Benchmarks.Enum
 //        --os ubuntu --runner ubuntu-latest --tfm net11.0 --job short
-//        [--build-status success] [--bench-status failure]
+//        [--build-status success] [--bench-status failure] [--verify-status success]
 // Dependency-free: Node.js >= 18 built-ins only. Runs on Linux, macOS and Windows.
 
 import fs from 'node:fs';
@@ -89,7 +89,7 @@ const manifest = {
   arch: String(e.RUNNER_ARCH || process.arch).toLowerCase(),
   tfm: args.tfm || null,
   job: args.job || null,
-  status: { build: args['build-status'] || null, bench: args['bench-status'] || null },
+  status: { build: args['build-status'] || null, bench: args['bench-status'] || null, verify: args['verify-status'] || null },
   reports: countReports(path.dirname(path.resolve(args.out))),
   runtime: runtimeFor(args.tfm),
   sdk: tryExec('dotnet', ['--version']),

@@ -3,7 +3,8 @@
 //  * JavaScript syntax of site/js/*.js (node --check)
 //  * local <script>/<link> references in site/index.html exist; SRI hashes match
 //  * index.json / latest.json / runs/*.json / trends/*.json are consistent
-//  * site/js/model.js runs over the real data (the same code paths the dashboard uses)
+//  * site/js/model.js runs over the real data (the same validation and code paths the dashboard uses)
+//  * suites whose legs all failed (or that only have smoke-test runs) may have empty trends
 // Usage: node scripts/check-site.mjs [--data docs/data]
 // Exit code 1 on any error. Dependency-free: Node.js >= 18 built-ins only.
 
@@ -51,22 +52,42 @@ function readJson(rel) {
 }
 const require = createRequire(import.meta.url);
 const M = require(path.join(SITE, 'js', 'model.js'));
+const VERDICTS = M.VERDICT_CODES;
+const order = (a, b) => String(a.timestamp).localeCompare(String(b.timestamp)) ||
+  (a.runId ?? -1) - (b.runId ?? -1) || (a.runAttempt ?? 0) - (b.runAttempt ?? 0) || String(a.id).localeCompare(String(b.id));
 
 if (!fs.existsSync(path.join(DATA, 'index.json'))) {
   notes.push('no docs/data/index.json yet - data checks skipped');
 } else {
-  const index = readJson('index.json');
+  const rawIndex = readJson('index.json');
   const latest = readJson('latest.json');
-  if (index) {
-    if (!Array.isArray(index.runs)) err('index.json: runs must be an array');
+  if (rawIndex) {
+    let index = null;
+    try { index = M.sanitizeIndex(JSON.parse(JSON.stringify(rawIndex))); } catch (e) { err(e.message); }
+    if (index) {
+      for (const i of index.issues) err('dashboard validation: ' + i);
+      if (index.runs.length !== rawIndex.runs.length) err('index.json: ' + (rawIndex.runs.length - index.runs.length) + ' run(s) rejected by the dashboard validation');
+    }
+    const runs = rawIndex.runs || [];
+    const byId = new Map(runs.map(r => [r.id, r]));
     const ids = new Set();
-    let prevTs = null;
-    for (const r of index.runs || []) {
+    // every run file must be listed (runs/ is the source of truth)
+    const runDir = path.join(DATA, 'runs');
+    const files = fs.existsSync(runDir) ? fs.readdirSync(runDir).filter(f => f.endsWith('.json')) : [];
+    for (const f of files) if (!byId.has(f.replace(/\.json$/, ''))) err('runs/' + f + ' is not listed in index.json (run ingest.mjs --rebuild)');
+    const attempts = new Map();
+    let prev = null;
+    for (const r of runs) {
       for (const k of ['id', 'file', 'timestamp', 'sha7', 'counts']) if (r[k] === undefined) err('index.json run ' + r.id + ': missing ' + k);
       if (ids.has(r.id)) err('index.json: duplicate run id ' + r.id);
       ids.add(r.id);
-      if (prevTs && r.timestamp > prevTs) err('index.json: runs must be sorted newest first');
-      prevTs = r.timestamp;
+      if (prev && order(prev, r) < 0) err('index.json: runs must be sorted newest first (by trigger time, run id, attempt)');
+      prev = r;
+      if (r.runId !== null && r.runId !== undefined) {
+        const k = r.runId + '/' + r.runAttempt;
+        if (attempts.has(k)) err('index.json: run ' + r.runId + ' attempt ' + r.runAttempt + ' stored twice (' + attempts.get(k) + ', ' + r.id + ')');
+        attempts.set(k, r.id);
+      }
       const run = readJson(r.file);
       if (!run) continue;
       if (run.id !== r.id) err(r.file + ': id mismatch');
@@ -74,40 +95,71 @@ if (!fs.existsSync(path.join(DATA, 'index.json'))) {
       for (const g of run.groups) {
         for (const k of ['suite', 'os', 'tfm', 'rows']) if (g[k] === undefined) err(r.file + ': group missing ' + k);
         for (const row of g.rows || []) if (!Array.isArray(row) || row.length !== run.fields.length) { err(r.file + ': row width mismatch in ' + g.suite + '/' + g.os + '/' + g.tfm); break; }
+        if (g.status === 'failed' && !(run.failures || []).some(f => f.suite === g.suite && f.os === g.os && f.tfm === g.tfm)) err(r.file + ': failed group ' + g.suite + '/' + g.os + '/' + g.tfm + ' has no failure entry');
       }
-      for (const p of run.prevRuns || []) if (!ids.has(p) && !(index.runs || []).some(x => x.id === p)) err(r.file + ': prevRuns references unknown run ' + p);
-      // exercise dashboard model code on the run
-      M.normalize(run);
+      for (const p of run.prevRuns || []) {
+        const pr = byId.get(p);
+        if (!pr) { err(r.file + ': prevRuns references unknown run ' + p); continue; }
+        if (order(pr, r) >= 0) err(r.file + ': prevRuns references a run that is not earlier: ' + p);
+        if (pr.superseded) err(r.file + ': prevRuns references superseded run ' + p);
+      }
+      if (r.counts && r.counts.plannedLegs !== null && r.counts.plannedLegs !== undefined && r.counts.legs < r.counts.plannedLegs) err(r.id + ': fewer legs (' + r.counts.legs + ') than planned (' + r.counts.plannedLegs + ')');
+      if (r.counts && r.counts.legs !== run.groups.length) err(r.id + ': counts.legs ' + r.counts.legs + ' != groups ' + run.groups.length);
+      // exercise dashboard model code on the run (same validation the browser applies)
+      try { M.normalize(run); } catch (e) { err(r.file + ': ' + e.message); continue; }
+      for (const i of run.issues) err(r.file + ': dashboard validation: ' + i);
       const rows = M.flatten(run.groups);
+      for (const row of rows) {
+        if (!VERDICTS.includes(row.v) || !VERDICTS.includes(row.va)) err(r.file + ': invalid verdict in ' + M.caseLabel(row, true));
+        if (row.v === 'X' && M.isNum(row.mean)) err(r.file + ': "unavailable" verdict on a measured case');
+        if (row.v !== 'X' && !M.isNum(row.mean)) err(r.file + ': unmeasured case not marked unavailable: ' + M.caseLabel(row, true));
+        if (row.prev !== null && !(row.prev < (run.prevRuns || []).length)) err(r.file + ': prev index out of range');
+      }
       const cnt = M.countVerdicts(rows);
       if (cnt.total !== r.counts.cases) err(r.id + ': counts.cases ' + r.counts.cases + ' != rows ' + cnt.total);
-      if (cnt.R !== r.counts.regressions || cnt.I !== r.counts.improvements) err(r.id + ': regression/improvement counts differ from rows');
+      if (cnt.R !== r.counts.regressions || cnt.I !== r.counts.improvements || cnt.X !== (r.counts.unavailable || 0)) err(r.id + ': verdict counts differ from rows');
       M.legMatrix(run.groups, run.failures);
       for (const row of rows) { M.fmtTime(row.mean); M.fmtBytes(row.alloc); M.fmtPct(M.deltaPct(row.mean, row.prevMean)); }
+      r._run = run;
     }
-    if (index.runs && index.runs.length && index.latest !== index.runs[0].id) err('index.json: latest must equal the newest run id');
-    for (const s of index.suites || []) {
+    const headline = runs.find(r => !r.smoke && !r.superseded) || runs[0];
+    if (runs.length && rawIndex.latest !== headline.id) err('index.json: latest must equal the newest non-smoke, non-superseded run id (' + headline.id + ')');
+    for (const s of rawIndex.suites || []) {
       const t = readJson('trends/' + s + '.json');
       if (!t) continue;
+      try { M.sanitizeTrend(t); } catch (e) { err('trends/' + s + ': ' + e.message); continue; }
+      for (const i of t.issues) err('trends/' + s + ': dashboard validation: ' + i);
       const keys = Object.keys(t.series || {});
-      if (!keys.length) err('trends/' + s + '.json: no series');
+      if (!keys.length) {
+        // Accepted only when no comparable run has a measurement for the suite (all legs failed,
+        // smoke-only or superseded); the dashboard shows an empty state for it.
+        const measured = runs.filter(r => !r.superseded && r._run).some(r => r._run.groups.some(g => g.suite === s && !M.isSmokeJob(g.job ?? r.job) && g.rows.some(x => M.isNum(x.mean))));
+        if (measured) err('trends/' + s + '.json: no series although comparable measurements exist');
+        else notes.push('trends/' + s + '.json: no comparable measurements yet (failure-backed or smoke-only suite)');
+      }
       for (const k of keys) {
         const d = M.trendData(t, k, 'mean');
         if (d.labels.length !== t.runs.length) err('trends/' + s + ': label count mismatch');
         for (const lk of Object.keys(t.series[k])) for (const p of t.series[k][lk]) if (p[0] < 0 || p[0] >= t.runs.length) err('trends/' + s + ': run index out of range');
       }
+      for (const tr of t.runs) { const r = byId.get(tr.id); if (!r) err('trends/' + s + ': unknown run ' + tr.id); else if (r.smoke || r.superseded) err('trends/' + s + ': includes smoke/superseded run ' + tr.id); }
     }
-    notes.push(index.runs.length + ' run(s), ' + (index.suites || []).length + ' suite(s), samples: ' + index.runs.filter(r => r.sample).length);
+    notes.push(runs.length + ' run(s), ' + (rawIndex.suites || []).length + ' suite(s), samples: ' + runs.filter(r => r.sample).length + ', smoke: ' + runs.filter(r => r.smoke).length);
   }
   if (latest) {
-    M.normalize(latest);
-    const suites = M.uniq(latest.groups.map(g => g.suite));
+    try { M.normalize(latest); } catch (e) { err('latest.json: ' + e.message); }
+    for (const i of latest.issues || []) err('latest.json: dashboard validation: ' + i);
+    for (const g of latest.groups || []) {
+      if (M.isSmokeJob(g.job)) err('latest.json: contains smoke-test group ' + g.suite + '/' + g.os + '/' + g.tfm);
+      if (!g.rows.some(r => M.isNum(r.mean))) err('latest.json: group without measurements ' + g.suite + '/' + g.os + '/' + g.tfm);
+    }
+    const suites = M.uniq((latest.groups || []).map(g => g.suite));
     for (const s of suites) {
       for (const os of M.axisValues(latest.groups, s, 'os')) M.barData(latest.groups.filter(g => g.suite === s && g.os === os)[0].rows, 'mean');
-      M.pairAcross(latest.groups, s, 'tfm', 'ubuntu');
-      M.pairAcross(latest.groups, s, 'os', 'net11.0');
+      M.pairAcross(M.comparableGroups(latest.groups, s, 'tfm', 'ubuntu').fresh, s, 'tfm', 'ubuntu');
+      M.pairAcross(M.comparableGroups(latest.groups, s, 'os', 'net11.0').fresh, s, 'os', 'net11.0');
     }
-    notes.push('latest.json: ' + latest.groups.length + ' leg(s)');
+    notes.push('latest.json: ' + (latest.groups || []).length + ' leg(s)');
   }
 }
 
@@ -117,6 +169,17 @@ expect(M.fmtTime(1234), '1.23\u00A0\u00B5s', 'fmtTime');
 expect(M.fmtBytes(2048), '2\u00A0KB', 'fmtBytes');
 expect(M.classify({ mean: 100, error: 1 }, { mean: 120, error: 1 }, 'mean'), 'R', 'classify(slower)');
 expect(M.classify({ mean: 100, error: 10 }, { mean: 115, error: 1 }, 'mean'), 'U', 'classify(noisy)');
+expect(JSON.stringify(M.pickWinner([0, 64, null], ['a', 'b', 'c'])), JSON.stringify({ best: 0, winners: ['a'] }), 'pickWinner(zero wins)');
+expect(M.pickWinner([5, null], ['a', 'b']), null, 'pickWinner(needs two)');
+expect(M.ratio(64, 0), null, 'ratio(zero reference)');
+expect(M.ratio(0, 0), 1, 'ratio(both zero)');
+expect(M.splitCaseKey('T|M|a=1|2, b=3').params, 'a=1|2, b=3', 'splitCaseKey(pipe in params)');
+expect(M.safeUrl('javascript:alert(1)'), null, 'safeUrl(javascript:)');
+expect(M.safeUrl('//evil.example/x'), null, 'safeUrl(protocol-relative)');
+expect(M.safeUrl('http://example.com/'), null, 'safeUrl(http:)');
+expect(M.safeUrl('https://github.com/a/b'), 'https://github.com/a/b', 'safeUrl(https)');
+expect(M.safeUrl('data/index.json'), 'data/index.json', 'safeUrl(relative)');
+expect(M.fmtDate('<img src=x onerror=alert(1)>'), 'n/a', 'fmtDate(invalid)');
 
 for (const n of notes) console.log('note: ' + n);
 if (errors.length) { for (const e of errors) console.error('::error::' + e); process.exit(1); }

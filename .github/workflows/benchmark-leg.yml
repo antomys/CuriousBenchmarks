@@ -2,6 +2,9 @@ name: Benchmark leg (reusable)
 
 # Called by benchmarks.yml once per OS. Runs one matrix of suite x tfm on a single runner
 # type and uploads, per leg, the raw BenchmarkDotNet artifacts plus manifest.json.
+# A leg fails when the build or BenchmarkDotNet fails, or when scripts/verify-bdn.mjs finds no
+# *-report-full-compressed.json or a benchmark case without statistics (BenchmarkDotNet can exit 0
+# when single cases fail). Artifacts are uploaded in every case so the failure is recorded.
 
 on:
   workflow_call:
@@ -58,13 +61,20 @@ jobs:
           dotnet run -c Release -f "${{ matrix.tfm }}" --no-build --project "src/main/${{ matrix.suite }}" -- \
             --filter '*' --job "${{ inputs.job }}" --exporters json --artifacts "$ARTIFACTS"
 
+      - name: Verify BenchmarkDotNet results
+        id: verify
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        run: node scripts/verify-bdn.mjs --artifacts "$ARTIFACTS"
+
       - name: Write environment manifest
         if: ${{ always() }}
         run: |
           node scripts/env-manifest.mjs --out "$ARTIFACTS/manifest.json" \
             --suite "${{ matrix.suite }}" --os "${{ inputs.os-label }}" --runner "${{ inputs.runner }}" \
             --tfm "${{ matrix.tfm }}" --job "${{ inputs.job }}" \
-            --build-status "${{ steps.build.outcome }}" --bench-status "${{ steps.bench.outcome }}"
+            --build-status "${{ steps.build.outcome }}" --bench-status "${{ steps.bench.outcome }}" \
+            --verify-status "${{ steps.verify.outcome }}"
 
       - name: Upload raw results
         if: ${{ always() }}
@@ -77,10 +87,14 @@ jobs:
             ${{ env.ARTIFACTS }}/results/*-report-github.md
             ${{ env.ARTIFACTS }}/*.log
           if-no-files-found: warn
-          retention-days: 30
+          # The repository caps artifact retention at 3 days; ingested numbers live on in docs/data.
+          retention-days: 3
 
-      - name: Fail leg if the benchmark run failed
-        if: ${{ steps.bench.outcome == 'failure' }}
+      - name: Fail leg if the benchmark run or its verification failed
+        if: ${{ always() && (steps.bench.outcome != 'success' || steps.verify.outcome != 'success') }}
+        env:
+          BENCH: ${{ steps.bench.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
         run: |
-          echo '::error::BenchmarkDotNet exited with an error; partial results (if any) were uploaded.'
+          echo "::error::Benchmark leg failed (BenchmarkDotNet: $BENCH, result verification: $VERIFY); artifacts (if any) were uploaded."
           exit 1

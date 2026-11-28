@@ -210,15 +210,30 @@ small changes as noise and check the trend before drawing conclusions.
 |---|---|---|
 | [`ci.yml`](.github/workflows/ci.yml) | push / PR to `master` | Builds and runs the unit tests on `ubuntu`, `macos`, `windows` × `net10.0`, `net11.0`; uploads TRX results; Codecov from ubuntu/net11.0. |
 | [`benchmarks.yml`](.github/workflows/benchmarks.yml) | push to `master`, weekly (Mon 03:17 UTC), manual | Runs every `src/main/Benchmarks.*` executable with BenchmarkDotNet on the same 3 × 2 matrix, ingests the JSON reports into [`docs/data`](docs/data), commits them to `master` (`[skip ci]`) and redeploys GitHub Pages. Manual runs can pick the job (`dry`/`short`/`medium`), suites, OS and TFM. |
-| [`pages.yml`](.github/workflows/pages.yml) | changes to `site/`, `docs/data/`, `scripts/` | Validates and redeploys the dashboard (PRs: validation only). |
+| [`pages.yml`](.github/workflows/pages.yml) | changes to `site/`, `docs/data/`, `scripts/` | Tests the data scripts, validates and redeploys the dashboard (PRs: validation only). |
+| [`dependabot-automerge.yml`](.github/workflows/dependabot-automerge.yml) | CI / Pages completed for a PR | Squash-merges a Dependabot PR only if every update is semver-patch or semver-minor, every commit is a verified Dependabot commit and all checks on the head SHA succeeded; the merge is pinned to that SHA. It never checks out or runs PR code. |
 
-Data flow: each benchmark leg uploads BenchmarkDotNet's `*-report-full-compressed.json` plus a small environment manifest as an
-artifact (raw output kept 30 days) → [`scripts/ingest.mjs`](scripts/ingest.mjs) normalizes it into one compact file per run
-under `docs/data/runs/`, compares every case with the previous run (flagged only beyond max(5 %, 2 × error)) and rebuilds
-`index.json`, `latest.json` and `trends/` → the static site in [`site/`](site) renders it. See [`docs/data/README.md`](docs/data/README.md).
+Data flow: each benchmark leg runs BenchmarkDotNet, then [`scripts/verify-bdn.mjs`](scripts/verify-bdn.mjs) fails the leg if no
+`*-report-full-compressed.json` was produced or a case has no statistics; the report plus a small environment manifest is
+uploaded either way (raw output is kept **3 days**, the repository's artifact-retention cap). A read-only `ingest` job runs
+[`scripts/ingest.mjs`](scripts/ingest.mjs) with the planned matrix (legs without an artifact are recorded as *missing*), stores one
+immutable file per workflow run attempt under `docs/data/runs/`, compares every case with the previous run of the same
+BenchmarkDotNet job (flagged only beyond max(5 %, 2 × error); `dry` runs are smoke tests and never a baseline), rebuilds
+`index.json`, `latest.json` and `trends/`, and validates everything with [`scripts/check-site.mjs`](scripts/check-site.mjs).
+Only then does the `commit` job — the only job with `contents: write`, and only on `master` with publishing enabled — re-ingest on
+the branch tip, re-validate and push; the Pages artifact is built from that commit and deployed only if its upload succeeded.
+See [`docs/data/README.md`](docs/data/README.md) for the data format, re-runs and `--prune` compaction.
+
+Results are pushed to `master` with the workflow's `GITHUB_TOKEN`, which works because `master` is not protected. If branch
+protection or a ruleset is enabled later, keep the protection and either add the GitHub Actions app (`github-actions`) to the
+ruleset's bypass list for `docs/data/**` results commits, or push with a dedicated GitHub App installation token
+(e.g. `actions/create-github-app-token`) whose app is allowed to bypass; otherwise the `commit` job fails with
+"Could not push results to master" and nothing is deployed. Do not weaken the protection or give other jobs write access.
 
 Preview the dashboard locally from the repository root with `python -m http.server` (or any static server) and open
-`http://localhost:8000/site/`; validate with `node scripts/check-site.mjs`.
+`http://localhost:8000/site/`; on `localhost` only, `?data=<relative path>` points it at another data folder. Validate with
+`node scripts/check-site.mjs` and `node --test scripts/test/ingest.test.mjs`; `node scripts/build-site.mjs --out _site` assembles the
+Pages artifact (it refuses any output directory other than a `_name` folder in the repository root or a temp directory).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
@@ -227,7 +242,7 @@ Preview the dashboard locally from the repository root with `python -m http.serv
 
 ### Prerequisites
 
-Install the [.NET 11.0.100 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). It builds both target frameworks; the .NET 10 SDK is not required. To run the suites on both frameworks, install the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) alongside the .NET 11 runtime included with the SDK. Check `dotnet --list-runtimes` for both `Microsoft.NETCore.App 10.x` and `11.x`. BenchmarkDotNet is restored with the solution.
+Install the [.NET 11.0.100 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). It builds both target frameworks; the .NET 10 SDK is not required. To run the suites on both frameworks, install the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) alongside the .NET 11 runtime included with the SDK. Check `dotnet --list-runtimes` for both `Microsoft.NETCore.App 10.x` and `11.x`. For QueryBuilder, also install the matching ASP.NET Core shared frameworks (`Microsoft.AspNetCore.App 10.x` and `11.x`). BenchmarkDotNet is restored with the solution.
 
 ### Installation
 
@@ -249,11 +264,16 @@ dotnet run -c Release -f net10.0 --project src/main/Benchmarks.Enum -- --filter 
 dotnet run -c Release -f net11.0 --project src/main/Benchmarks.Enum -- --filter '*' --job dry --exporters json
 ```
 
+With no suite arguments, all cases run without prompting (equivalent to `--filter '*'`); Docker images use the same default. When supplying options such as `--job dry`, include `--filter '*'` to select all cases non-interactively. The process exits with a non-zero code if a benchmark report fails or BenchmarkDotNet finds critical validation errors.
+
 The dry job checks that cases execute; use `--job short` for measurements. BenchmarkDotNet prints a summary and writes reports under `BenchmarkDotNet.Artifacts/results/`. Add `--artifacts <directory>` after `--` to keep the two runs separate.
 
 [SortArrayByArray](src/main/Benchmarks.SortArrayByArray/README.MD) stops at 10,000 items by default. Set `BENCH_SORT_LARGE=1` before launching it to include 100,000 items; even a dry case at that size can take more than 35 minutes.
 
-BenchmarkDotNet 0.15.8 recognizes runtimes only through .NET 10. On `net11.0` the suites select a .NET 11 toolchain for the generated benchmark process and disable parallel benchmark builds. The selected CLI job still applies; no extra flags are needed.
+## Known limitations
+
+- BenchmarkDotNet 0.15.8 recognizes runtimes only through .NET 10. The `net11.0` suites fix the generated process to the out-of-process .NET 11 toolchain and disable parallel benchmark builds. Toolchain selectors (`--inProcess` / `-i`, `--cli`, `--runtimes` / `-r` including NativeAOT, and `--coreRun`) are rejected rather than silently overridden. Remove those options or use a `net10.0` suite build. CLI jobs such as `--job dry` still apply.
+- QueryBuilder now uses `QueryHelpers` and `QueryBuilder` from the `Microsoft.AspNetCore.App` shared framework (ASP.NET Core 10 or 11, matching the TFM), rather than the `Microsoft.AspNetCore.Http.Extensions` 2.3.9 and `Microsoft.AspNetCore.WebUtilities` 9.0.14 packages. Keep that version change in mind when comparing results with older runs.
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 

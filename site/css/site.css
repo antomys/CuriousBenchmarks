@@ -110,6 +110,10 @@ main:focus-visible { outline: none; }
 .bad-text { color: var(--bad); font-weight: 600; }
 .pill { display: inline-block; padding: 0 .45rem; border-radius: 999px; font-size: .78rem; font-weight: 600; }
 .pill.sample { background: var(--warn-bg); color: var(--warn); }
+.pill.smoke { background: var(--info-bg); color: var(--info); }
+.pill.stale { background: var(--neutral-bg); color: var(--neutral); }
+figure.change-fig { margin: 1rem 0; }
+figure.change-fig figcaption { margin-bottom: .4rem; }
 .suite-tag { display: inline-block; font-size: .75rem; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 .3rem; margin-right: .2rem; }
 
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); margin: .5rem 0 1rem; }

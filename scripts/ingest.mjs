@@ -2,46 +2,73 @@
 // Converts BenchmarkDotNet "full compressed" JSON reports (*-report-full-compressed.json)
 // produced by the CI benchmark legs into the compact history store under docs/data/.
 //
-//   docs/data/index.json          list of runs (newest first) with metadata and counts
-//   docs/data/runs/<id>.json      one normalized run: <UTC-timestamp>_<sha7>.json
-//   docs/data/latest.json         newest result for every (suite, os, tfm) leg (snapshot)
-//   docs/data/trends/<suite>.json per-benchmark history across all runs (for line charts)
+//   docs/data/runs/<id>.json      one immutable run (source of truth, one file per workflow run attempt)
+//   docs/data/index.json          list of runs (newest first) with metadata and counts        (derived)
+//   docs/data/latest.json         newest comparable result for every (suite, os, tfm) leg     (derived)
+//   docs/data/trends/<suite>.json per-benchmark history across all runs (for line charts)   (derived)
 //
-// Every case is compared with the most recent earlier run that contains the same
-// (suite, type, method, params, os, tfm) key. A change is flagged only when
-// |delta %| > max(5 %, 2 x relative error) - see thresholdPct() below.
+// Identity and order
+//   A run is keyed by (GitHub run id, run attempt): id = <trigger-time>_<sha7>_r<runId>a<attempt>.
+//   The timestamp is the workflow run's trigger time (passed with --timestamp), so re-running an old
+//   workflow run keeps its id and its place in history. An existing run id is never renamed or removed
+//   by ingestion; ingesting the same (run id, attempt) again replaces that run's file with the new data.
+//   Runs are ordered by (timestamp, run id, attempt). Every ingestion, --rebuild and --prune recomputes
+//   ALL derived data (prev pointers, verdicts, counts, index, latest, trends) from runs/*.json, so a
+//   late-arriving older run is inserted in chronological order and later runs are re-compared.
+//
+// Comparison rule
+//   Every case is compared with the most recent EARLIER run that has the same
+//   (suite, os, tfm, BenchmarkDotNet job, type, method, params) and a valid measurement, skipping
+//   superseded attempts and other attempts of the same workflow run. A change is flagged only when
+//   |delta %| > max(5 %, 2 x relative error) - see thresholdPct() below.
+//   "dry" legs are smoke tests: they are stored and listed, compared only with earlier dry legs,
+//   and never used for latest.json, trends or as a baseline of short/medium legs.
 //
 // Usage:
-//   node scripts/ingest.mjs --input <dir> [--data docs/data] [--sample] [--note text]
-//        [--sha <sha>] [--timestamp <iso>] [--job short] [--keep-samples]
-//   node scripts/ingest.mjs --rebuild [--data docs/data]   # regenerate latest/trends/index
+//   node scripts/ingest.mjs --input <dir> [--data docs/data] [--plan plan.json] [--sample] [--note text]
+//        [--sha <sha>] [--timestamp <iso>] [--job short] [--run-id N] [--run-attempt N] [--keep-samples]
+//   node scripts/ingest.mjs --rebuild [--data docs/data] [--drop-samples]
+//   node scripts/ingest.mjs --prune <run-id> [<run-id> ...] [--data docs/data]
 //
 // <dir> is searched recursively for manifest.json files (written by scripts/env-manifest.mjs);
 // every directory holding a manifest is one leg, and its *-report-full-compressed.json files
-// (anywhere below it) are that leg's results. Dependency-free: Node.js >= 18 built-ins only.
+// (anywhere below it) are that leg's results. --plan is the planned matrix ({suites, tfms, oses});
+// planned legs without an artifact are recorded as failed "missing artifact" legs.
+// Dependency-free: Node.js >= 18 built-ins only.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const SCHEMA = 1;
+export const SCHEMA = 2;
 export const FIELDS = ['type', 'method', 'params', 'mean', 'error', 'stddev', 'median', 'alloc',
   'gen0', 'gen1', 'gen2', 'prev', 'prevMean', 'prevAlloc', 'thr', 'v', 'va'];
 // Verdict codes: R = regression (slower / more allocations), I = improvement,
-// U = unchanged (within the noise band), N = new (no earlier result to compare with).
+// U = unchanged (within the noise band), N = new (no earlier result to compare with),
+// X = unavailable (this run produced no measurement for the case).
+export const VERDICTS = ['R', 'I', 'U', 'N', 'X'];
 export const MIN_THRESHOLD_PCT = 5;
 export const ALLOC_MIN_DELTA_BYTES = 16;
+export const SMOKE_JOBS = ['dry'];
+const ID_RE = /^[A-Za-z0-9._-]{1,120}$/;
 
 // ---------------------------------------------------------------- helpers
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) continue;
+    const key = a.slice(2);
+    if (key === 'prune') {
+      const ids = [];
+      while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) ids.push(argv[++i]);
+      out.prune = ids;
+      continue;
+    }
     const next = argv[i + 1];
-    if (next === undefined || next.startsWith('--')) out[a.slice(2)] = true;
-    else { out[a.slice(2)] = next; i++; }
+    if (next === undefined || next.startsWith('--')) out[key] = true;
+    else { out[key] = next; i++; }
   }
   return out;
 }
@@ -66,6 +93,7 @@ export function readJsonLenient(file) {
 }
 
 const num = x => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+const intOrNull = x => { const n = Number(x); return x !== null && x !== undefined && x !== '' && Number.isInteger(n) && n >= 0 ? n : null; };
 
 /** Round to n significant digits (keeps files small; BDN itself prints ~4). */
 export function sig(x, n = 5) {
@@ -76,18 +104,30 @@ export function sig(x, n = 5) {
 }
 
 function writeJson(file, data, pretty = false) {
+  const text = (pretty ? JSON.stringify(data, null, 1) : JSON.stringify(data)) + '\n';
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, (pretty ? JSON.stringify(data, null, 1) : JSON.stringify(data)) + '\n');
+  if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === text) return false;
+  fs.writeFileSync(file, text);
+  return true;
 }
 
 export const legKey = g => g.suite + '|' + g.os + '|' + g.tfm;
 export const caseKey = r => r.type + '|' + r.method + '|' + r.params;
+export const isSmokeJob = job => SMOKE_JOBS.includes(String(job || '').toLowerCase());
 
 export function rowToArray(r) { return FIELDS.map(f => (r[f] === undefined ? null : r[f])); }
 export function rowFromArray(a, fields = FIELDS) {
   const o = {};
   fields.forEach((f, i) => { o[f] = a[i]; });
   return o;
+}
+
+/** Chronological order: trigger timestamp, then GitHub run id, then attempt, then id. */
+export function runOrder(a, b) {
+  return String(a.timestamp).localeCompare(String(b.timestamp)) ||
+    (intOrNull(a.runId) ?? -1) - (intOrNull(b.runId) ?? -1) ||
+    (intOrNull(a.runAttempt) ?? 0) - (intOrNull(b.runAttempt) ?? 0) ||
+    String(a.id).localeCompare(String(b.id));
 }
 
 // ---------------------------------------------------------------- comparison
@@ -99,14 +139,16 @@ export function thresholdPct(cur, prev) {
 }
 
 export function timeVerdict(cur, prev) {
-  if (!prev || num(prev.mean) === null || prev.mean <= 0 || num(cur.mean) === null) return { v: 'N', thr: null };
+  if (num(cur.mean) === null) return { v: 'X', thr: null };
+  if (!prev || num(prev.mean) === null || prev.mean <= 0) return { v: 'N', thr: null };
   const thr = thresholdPct(cur, prev);
   const pct = (cur.mean - prev.mean) / prev.mean * 100;
   return { v: pct > thr ? 'R' : pct < -thr ? 'I' : 'U', thr: Math.round(thr * 10) / 10 };
 }
 
 export function allocVerdict(cur, prev) {
-  if (!prev || num(prev.alloc) === null || num(cur.alloc) === null) return 'N';
+  if (num(cur.alloc) === null) return 'X';
+  if (!prev || num(prev.alloc) === null) return 'N';
   const d = cur.alloc - prev.alloc;
   if (Math.abs(d) < ALLOC_MIN_DELTA_BYTES) return 'U';
   if (prev.alloc === 0) return d > 0 ? 'R' : 'U';
@@ -134,13 +176,15 @@ export function parseReport(json) {
     const gen = (id, field) => {
       const v = metric(b, id);
       if (v !== undefined) return v;
-      return !hasMetrics && mem && ops ? num(mem[field]) / ops * 1000 : null;
+      if (hasMetrics || !mem || !ops) return null;
+      const raw = num(mem[field]);
+      return raw === null ? null : raw / ops * 1000; // a missing GC field is "unknown", not 0
     };
     const job = /:\s*([^(]+)/.exec(b.DisplayInfo || '');
     rows.push({
-      type: b.Type || '?',
-      method: b.Method || b.MethodTitle || '?',
-      params: b.Parameters || '',
+      type: String(b.Type || '?'),
+      method: String(b.Method || b.MethodTitle || '?'),
+      params: String(b.Parameters || ''),
       job: job ? job[1].trim() : '',
       mean: s ? sig(s.Mean) : null,
       error: s && s.ConfidenceInterval ? sig(s.ConfidenceInterval.Margin, 4) : null,
@@ -173,7 +217,7 @@ export function readLegs(inputDir) {
     const dir = path.dirname(mf);
     const reports = walk(dir, n => n.endsWith('-report-full-compressed.json')).sort();
     const g = {
-      suite: m.suite, os: m.os, tfm: m.tfm, arch: m.arch || null,
+      suite: m.suite, os: m.os, tfm: m.tfm, job: m.job || null, arch: m.arch || null,
       runtime: m.runtime || null, cpu: m.cpu || null, osVersion: null, bdn: null,
       runner: m.runner || null, status: 'ok', rows: [],
     };
@@ -199,29 +243,236 @@ export function readLegs(inputDir) {
 
     const st = m.status || {};
     const failedRows = g.rows.filter(r => r.mean === null).length;
-    if (g.rows.length === 0) g.status = 'failed';
-    else if (st.bench === 'failure' || failedRows > 0 || errors.length) g.status = 'partial';
+    const validRows = g.rows.length - failedRows;
+    if (validRows === 0) g.status = 'failed';
+    else if (st.bench === 'failure' || (st.verify && st.verify !== 'success') || failedRows > 0 || errors.length) g.status = 'partial';
     let stage = null;
     if (st.build && st.build !== 'success') stage = 'build';
     else if (st.bench && st.bench !== 'success') stage = 'benchmark';
     else if (g.rows.length === 0) stage = 'no-results';
     else if (failedRows) stage = 'some-cases';
+    else if (st.verify && st.verify !== 'success') stage = 'verify';
     g.failure = g.status === 'ok' ? null : {
       stage,
       message: [
         stage === 'build' ? 'Build ' + st.build : null,
         stage === 'benchmark' ? 'Benchmark run ' + st.bench : null,
         stage === 'no-results' ? 'No BenchmarkDotNet JSON report was produced' : null,
+        stage === 'verify' ? 'Result verification ' + st.verify : null,
         failedRows ? failedRows + ' case(s) produced no measurement' : null,
         ...errors,
-      ].filter(Boolean).join('; '),
+      ].filter(Boolean).join('; ') || 'Leg failed',
     };
     legs.push({ group: g, manifest: m });
   }
   return legs;
 }
 
+/** Normalizes a plan ({suites, tfms, oses|os}) into the list of planned (suite, os, tfm) legs. */
+export function plannedLegs(plan) {
+  if (!plan) return null;
+  const suites = Array.isArray(plan.suites) ? plan.suites : [];
+  const tfms = Array.isArray(plan.tfms) ? plan.tfms : [];
+  const oses = Array.isArray(plan.oses) ? plan.oses : Array.isArray(plan.os) ? plan.os : [];
+  const out = [];
+  for (const suite of suites) for (const os of oses) for (const tfm of tfms) out.push({ suite: String(suite), os: String(os).replace(/-latest$/, ''), tfm: String(tfm) });
+  return out;
+}
+
+/** Adds a failed "missing artifact" group for every planned leg that has no uploaded artifact. */
+export function addMissingLegs(groups, planned, job) {
+  if (!planned) return 0;
+  const have = new Set(groups.map(legKey));
+  let missing = 0;
+  for (const p of planned) {
+    if (have.has(legKey(p))) continue;
+    have.add(legKey(p));
+    missing++;
+    groups.push({
+      suite: p.suite, os: p.os, tfm: p.tfm, job: job || null, arch: null, runtime: null, cpu: null, osVersion: null, bdn: null,
+      runner: null, status: 'failed', rows: [],
+      failure: { stage: 'missing-artifact', message: 'No artifact was uploaded for this planned leg (job cancelled, timed out, runner lost or upload failed)' },
+    });
+  }
+  return missing;
+}
+
 // ---------------------------------------------------------------- store
+
+function runsDir(dataDir) { return path.join(dataDir, 'runs'); }
+
+export function loadRunFile(file) {
+  const run = readJsonLenient(file);
+  const fields = run.fields || FIELDS;
+  for (const g of run.groups || []) g.rows = (g.rows || []).map(a => (Array.isArray(a) ? rowFromArray(a, fields) : a));
+  run.groups ||= [];
+  run.failures ||= [];
+  return run;
+}
+
+/** Every run file in runs/ (the source of truth), chronologically ordered (oldest first). */
+export function loadAllRuns(dataDir) {
+  const dir = runsDir(dataDir);
+  if (!fs.existsSync(dir)) return [];
+  const runs = [];
+  for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.json')).sort()) {
+    const run = loadRunFile(path.join(dir, f));
+    if (run.id + '.json' !== f) throw new Error('runs/' + f + ': file name does not match run id ' + run.id);
+    runs.push(run);
+  }
+  return runs.sort(runOrder);
+}
+
+function serializeRun(run) {
+  const out = {
+    schema: SCHEMA, id: run.id, timestamp: run.timestamp, sha: run.sha, sha7: run.sha7, ref: run.ref ?? null,
+    event: run.event ?? null, runId: run.runId ?? null, runAttempt: run.runAttempt ?? null, runUrl: run.runUrl ?? null,
+    commitUrl: run.commitUrl ?? null, repository: run.repository ?? null, job: run.job ?? null, smoke: !!run.smoke,
+    superseded: run.superseded || null, sample: !!run.sample, note: run.note ?? null, bdn: run.bdn ?? null,
+    plannedLegs: run.plannedLegs ?? null, prevRuns: run.prevRuns || [], failures: run.failures || [],
+    fields: FIELDS,
+    groups: run.groups.map(g => ({ ...g, rows: g.rows.map(rowToArray) })),
+  };
+  return out;
+}
+
+function counts(run) {
+  const groups = run.groups;
+  const c = { cases: 0, regressions: 0, improvements: 0, unchanged: 0, new: 0, unavailable: 0, allocRegressions: 0, allocImprovements: 0,
+    legs: groups.length, plannedLegs: run.plannedLegs ?? null, failedLegs: 0, partialLegs: 0, missingLegs: 0, smokeLegs: 0 };
+  const missing = new Set((run.failures || []).filter(f => f.stage === 'missing-artifact').map(legKey));
+  for (const g of groups) {
+    if (g.status === 'failed') c.failedLegs++;
+    if (g.status === 'partial') c.partialLegs++;
+    if (missing.has(legKey(g))) c.missingLegs++;
+    if (isSmokeJob(g.job ?? run.job)) c.smokeLegs++;
+    for (const r of g.rows) {
+      c.cases++;
+      if (r.v === 'R') c.regressions++; else if (r.v === 'I') c.improvements++;
+      else if (r.v === 'U') c.unchanged++; else if (r.v === 'X') c.unavailable++; else c.new++;
+      if (r.va === 'R') c.allocRegressions++; else if (r.va === 'I') c.allocImprovements++;
+    }
+  }
+  return c;
+}
+
+/**
+ * Recomputes every derived comparison in chronological order (oldest first): marks superseded
+ * attempts, fills prevRuns and row prev/prevMean/prevAlloc/thr/v/va. Mutates the runs.
+ */
+export function compareAll(runs) {
+  const latestAttempt = new Map();
+  for (const r of runs) if (r.runId !== null && r.runId !== undefined) {
+    const k = String(r.runId);
+    if (!latestAttempt.has(k) || runOrder(latestAttempt.get(k), r) < 0) latestAttempt.set(k, r);
+  }
+  for (const r of runs) {
+    const top = r.runId !== null && r.runId !== undefined ? latestAttempt.get(String(r.runId)) : null;
+    r.superseded = top && top !== r ? top.id : null;
+  }
+  // baselines: "suite|os|tfm|job" -> Map(caseKey -> { run, mean, alloc, error })
+  const base = new Map();
+  for (const run of runs) {
+    run.prevRuns = [];
+    for (const g of run.groups) {
+      const bk = legKey(g) + '|' + String(g.job ?? run.job ?? '').toLowerCase();
+      const m = base.get(bk);
+      for (const r of g.rows) {
+        const p = m && m.get(caseKey(r));
+        if (p) {
+          let idx = run.prevRuns.indexOf(p.run);
+          if (idx < 0) { run.prevRuns.push(p.run); idx = run.prevRuns.length - 1; }
+          r.prev = idx; r.prevMean = p.mean; r.prevAlloc = p.alloc;
+        } else { r.prev = null; r.prevMean = null; r.prevAlloc = null; }
+        const prev = p ? { mean: p.mean, alloc: p.alloc, error: p.error } : null;
+        const t = timeVerdict(r, prev);
+        r.v = t.v; r.thr = t.thr; r.va = allocVerdict(r, prev);
+      }
+    }
+    if (run.superseded) continue; // superseded attempts never serve as a baseline
+    for (const g of run.groups) {
+      const bk = legKey(g) + '|' + String(g.job ?? run.job ?? '').toLowerCase();
+      let m = base.get(bk);
+      if (!m) { m = new Map(); base.set(bk, m); }
+      for (const r of g.rows) if (num(r.mean) !== null) m.set(caseKey(r), { run: run.id, mean: r.mean, alloc: r.alloc, error: r.error });
+    }
+  }
+  return runs;
+}
+
+function indexEntry(run) {
+  return {
+    id: run.id, file: 'runs/' + run.id + '.json', timestamp: run.timestamp, sha: run.sha, sha7: run.sha7, ref: run.ref ?? null,
+    event: run.event ?? null, runId: run.runId ?? null, runAttempt: run.runAttempt ?? null, runUrl: run.runUrl ?? null,
+    commitUrl: run.commitUrl ?? null, job: run.job ?? null, smoke: !!run.smoke, superseded: run.superseded || null,
+    sample: !!run.sample, note: run.note ?? null,
+    suites: [...new Set(run.groups.map(g => g.suite))].sort(),
+    os: [...new Set(run.groups.map(g => g.os))].sort(),
+    tfms: [...new Set(run.groups.map(g => g.tfm))].sort(),
+    counts: counts(run),
+  };
+}
+
+/** A run/group may feed latest.json, trends and the overview only if it is a real, current measurement. */
+const comparableRun = run => !run.superseded;
+const comparableGroup = (run, g) => comparableRun(run) && !isSmokeJob(g.job ?? run.job);
+
+/**
+ * Rebuilds everything derived from runs/*.json: comparisons inside the run files, index.json,
+ * latest.json and trends/*.json. Returns the index.
+ */
+export function rebuildAll(dataDir, opts = {}) {
+  const runs = compareAll(loadAllRuns(dataDir));
+  for (const run of runs) writeJson(path.join(runsDir(dataDir), run.id + '.json'), serializeRun(run));
+
+  const latestByLeg = new Map();
+  const trends = new Map();
+  const suites = new Set();
+  for (const run of runs) {
+    for (const g of run.groups) {
+      suites.add(g.suite);
+      let t = trends.get(g.suite);
+      if (!t) { t = { runIdx: new Map(), runs: [], series: {} }; trends.set(g.suite, t); }
+      if (!comparableGroup(run, g)) continue;
+      const job = g.job ?? run.job ?? null;
+      if (g.rows.some(r => num(r.mean) !== null)) {
+        latestByLeg.set(legKey(g), { ...g, job, run: run.id, timestamp: run.timestamp, sha: run.sha, sha7: run.sha7, sample: !!run.sample });
+      }
+      for (const r of g.rows) {
+        if (num(r.mean) === null) continue;
+        if (!t.runIdx.has(run.id)) {
+          t.runIdx.set(run.id, t.runs.length);
+          t.runs.push({ id: run.id, timestamp: run.timestamp, sha7: run.sha7, job: run.job ?? null, sample: !!run.sample });
+        }
+        const ck = caseKey(r);
+        // Different BenchmarkDotNet jobs (short / medium) are separate series, never one line.
+        const lk = g.os + '|' + g.tfm + (job && String(job).toLowerCase() !== 'short' ? '|' + job : '');
+        const s = (t.series[ck] ||= {});
+        (s[lk] ||= []).push([t.runIdx.get(run.id), r.mean, r.error, r.alloc]);
+      }
+    }
+  }
+  const trendDir = path.join(dataDir, 'trends');
+  const keep = new Set([...trends.keys()].map(s => s + '.json'));
+  if (fs.existsSync(trendDir)) for (const f of fs.readdirSync(trendDir)) if (f.endsWith('.json') && !keep.has(f)) fs.unlinkSync(path.join(trendDir, f));
+  for (const [suite, t] of trends) {
+    writeJson(path.join(trendDir, suite + '.json'), { schema: SCHEMA, suite, fields: ['run', 'mean', 'error', 'alloc'], runs: t.runs, series: t.series });
+  }
+  const now = opts.now || new Date().toISOString();
+  const groups = [...latestByLeg.values()].sort((a, b) => legKey(a).localeCompare(legKey(b)));
+  writeJson(path.join(dataDir, 'latest.json'), {
+    schema: SCHEMA,
+    generated: now,
+    description: 'Newest comparable (non-smoke, non-superseded) result for every (suite, os, tfm) leg across all runs.',
+    fields: FIELDS,
+    groups: groups.map(g => ({ ...g, rows: g.rows.map(rowToArray) })),
+  });
+  const entries = runs.map(indexEntry).reverse(); // newest first
+  const headline = entries.find(e => !e.smoke && !e.superseded) || entries[0] || null;
+  const index = { schema: SCHEMA, updated: now, latest: headline ? headline.id : null, suites: [...suites].sort(), runs: entries };
+  writeJson(path.join(dataDir, 'index.json'), index, true);
+  return index;
+}
 
 export function loadIndex(dataDir) {
   const f = path.join(dataDir, 'index.json');
@@ -229,139 +480,18 @@ export function loadIndex(dataDir) {
   return readJsonLenient(f);
 }
 
-export function loadRun(dataDir, entry) {
-  const run = readJsonLenient(path.join(dataDir, entry.file));
-  const fields = run.fields || FIELDS;
-  for (const g of run.groups) g.rows = g.rows.map(a => (Array.isArray(a) ? rowFromArray(a, fields) : a));
-  return run;
-}
-
-function removeRun(dataDir, index, entry) {
-  const f = path.join(dataDir, entry.file);
-  if (fs.existsSync(f)) fs.unlinkSync(f);
-  index.runs = index.runs.filter(r => r.id !== entry.id);
-}
-
-function compactTimestamp(iso) {
-  return iso.replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-}
-
-function counts(groups) {
-  const c = { cases: 0, regressions: 0, improvements: 0, unchanged: 0, new: 0, allocRegressions: 0, allocImprovements: 0, legs: groups.length, failedLegs: 0, partialLegs: 0 };
-  for (const g of groups) {
-    if (g.status === 'failed') c.failedLegs++;
-    if (g.status === 'partial') c.partialLegs++;
-    for (const r of g.rows) {
-      c.cases++;
-      if (r.v === 'R') c.regressions++; else if (r.v === 'I') c.improvements++;
-      else if (r.v === 'U') c.unchanged++; else c.new++;
-      if (r.va === 'R') c.allocRegressions++; else if (r.va === 'I') c.allocImprovements++;
-    }
+/** Removes the given run ids (files) and rebuilds every derived file. */
+export function prune(dataDir, ids, opts = {}) {
+  const dir = runsDir(dataDir);
+  const removed = [];
+  for (const id of ids) {
+    if (!ID_RE.test(id)) throw new Error('invalid run id: ' + id);
+    const f = path.join(dir, id + '.json');
+    if (!fs.existsSync(f)) throw new Error('unknown run id: ' + id);
+    fs.unlinkSync(f);
+    removed.push(id);
   }
-  return c;
-}
-
-/** Fills prev/prevMean/prevAlloc/thr/v/va on every row; returns the list of referenced run ids. */
-export function compareWithHistory(groups, priorEntries, loader) {
-  const pending = new Map();
-  for (const g of groups) {
-    const m = new Map();
-    for (const r of g.rows) m.set(caseKey(r), r);
-    pending.set(legKey(g), m);
-  }
-  const prevRuns = [];
-  let left = groups.reduce((n, g) => n + g.rows.length, 0);
-  for (const entry of priorEntries) {
-    if (left === 0) break;
-    let run;
-    try { run = loader(entry); } catch (e) { console.warn('warn: cannot read ' + entry.file + ': ' + e.message); continue; }
-    for (const pg of run.groups) {
-      const m = pending.get(legKey(pg));
-      if (!m || m.size === 0) continue;
-      for (const pr of pg.rows) {
-        const cur = m.get(caseKey(pr));
-        if (!cur || num(pr.mean) === null) continue;
-        let idx = prevRuns.indexOf(run.id);
-        if (idx < 0) { prevRuns.push(run.id); idx = prevRuns.length - 1; }
-        cur.prev = idx; cur.prevMean = pr.mean; cur.prevAlloc = pr.alloc; cur._prevError = pr.error;
-        m.delete(caseKey(pr));
-        left--;
-      }
-    }
-  }
-  for (const g of groups) {
-    for (const r of g.rows) {
-      // The noise band uses the larger of both runs' error bars (see thresholdPct).
-      const prev = r.prev === undefined || r.prev === null ? null : { mean: r.prevMean, alloc: r.prevAlloc, error: r._prevError ?? null };
-      delete r._prevError;
-      const t = timeVerdict(r, prev);
-      r.v = t.v; r.thr = t.thr; r.va = allocVerdict(r, prev);
-      if (!prev) { r.prev = null; r.prevMean = null; r.prevAlloc = null; }
-    }
-  }
-  return prevRuns;
-}
-
-function cachingLoader(dataDir) {
-  const cache = new Map();
-  return entry => {
-    if (cache.has(entry.id)) return cache.get(entry.id);
-    const run = loadRun(dataDir, entry);
-    cache.set(entry.id, run);
-    return run;
-  };
-}
-
-function serializeRun(run) {
-  return { ...run, fields: FIELDS, groups: run.groups.map(g => ({ ...g, rows: g.rows.map(rowToArray) })) };
-}
-
-/** Rebuilds latest.json, trends/*.json and index.suites from the run files. */
-export function rebuildDerived(dataDir, index) {
-  const loader = cachingLoader(dataDir);
-  const ordered = [...index.runs].sort((a, b) => a.timestamp.localeCompare(b.timestamp)); // oldest first
-  const latestByLeg = new Map();
-  const trends = new Map();
-  const suites = new Set();
-  ordered.forEach((entry, runIdx) => {
-    const run = loader(entry);
-    for (const g of run.groups) {
-      suites.add(g.suite);
-      if (g.rows.length) latestByLeg.set(legKey(g), { ...g, run: run.id, timestamp: run.timestamp, sha: run.sha, sha7: run.sha7, job: run.job, sample: !!run.sample });
-      let t = trends.get(g.suite);
-      if (!t) { t = { runIdx: new Map(), runs: [], series: {} }; trends.set(g.suite, t); }
-      for (const r of g.rows) {
-        if (num(r.mean) === null) continue;
-        if (!t.runIdx.has(run.id)) {
-          t.runIdx.set(run.id, t.runs.length);
-          t.runs.push({ id: run.id, timestamp: run.timestamp, sha7: run.sha7, job: run.job, sample: !!run.sample });
-        }
-        const ck = caseKey(r);
-        const lk = g.os + '|' + g.tfm;
-        const s = (t.series[ck] ||= {});
-        (s[lk] ||= []).push([t.runIdx.get(run.id), r.mean, r.error, r.alloc]);
-      }
-    }
-  });
-  const trendDir = path.join(dataDir, 'trends');
-  if (fs.existsSync(trendDir)) for (const f of fs.readdirSync(trendDir)) if (f.endsWith('.json')) fs.unlinkSync(path.join(trendDir, f));
-  for (const [suite, t] of trends) {
-    writeJson(path.join(trendDir, suite + '.json'), { schema: SCHEMA, suite, fields: ['run', 'mean', 'error', 'alloc'], runs: t.runs, series: t.series });
-  }
-  const groups = [...latestByLeg.values()].sort((a, b) => legKey(a).localeCompare(legKey(b)));
-  writeJson(path.join(dataDir, 'latest.json'), {
-    schema: SCHEMA,
-    generated: new Date().toISOString(),
-    description: 'Newest result for every (suite, os, tfm) leg across all runs.',
-    fields: FIELDS,
-    groups: groups.map(g => ({ ...g, rows: g.rows.map(rowToArray) })),
-  });
-  index.suites = [...suites].sort();
-  index.runs.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-  index.latest = index.runs.length ? index.runs[0].id : null;
-  index.updated = new Date().toISOString();
-  index.schema = SCHEMA;
-  writeJson(path.join(dataDir, 'index.json'), index, true);
+  return { removed, index: rebuildAll(dataDir, opts) };
 }
 
 // ---------------------------------------------------------------- summary
@@ -373,18 +503,21 @@ function fmtNs(ns) {
   return String(ns);
 }
 
+const mdCell = v => String(v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+
 function summaryMarkdown(run, c, siteUrl) {
   const lines = [];
-  lines.push('### Benchmark results ' + (run.sample ? '(sample) ' : '') + '- ' + run.id, '');
-  lines.push('| Cases | Slower | Faster | Within noise | New | Failed legs |', '|---:|---:|---:|---:|---:|---:|');
-  lines.push('| ' + [c.cases, c.regressions, c.improvements, c.unchanged, c.new, c.failedLegs + ' / ' + c.legs].join(' | ') + ' |', '');
+  const tags = [run.sample ? 'sample' : null, run.smoke ? 'smoke test' : null, run.superseded ? 'superseded by ' + run.superseded : null].filter(Boolean);
+  lines.push('### Benchmark results ' + (tags.length ? '(' + tags.join(', ') + ') ' : '') + '- ' + run.id, '');
+  lines.push('| Cases | Slower | Faster | Within noise | New | Unavailable | Failed legs | Missing legs |', '|---:|---:|---:|---:|---:|---:|---:|---:|');
+  lines.push('| ' + [c.cases, c.regressions, c.improvements, c.unchanged, c.new, c.unavailable, c.failedLegs + ' / ' + (c.plannedLegs ?? c.legs), c.missingLegs].join(' | ') + ' |', '');
   const all = [];
   for (const g of run.groups) for (const r of g.rows) if (r.v === 'R' || r.v === 'I') all.push({ g, r, pct: (r.mean - r.prevMean) / r.prevMean * 100 });
   all.sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
   if (all.length) {
     lines.push('Largest changes (beyond the noise band):', '', '| Suite | Benchmark | OS | TFM | Previous | Current | Delta |', '|---|---|---|---|---:|---:|---:|');
     for (const { g, r, pct } of all.slice(0, 15)) {
-      lines.push('| ' + [g.suite, r.type + '.' + r.method + (r.params ? ' (' + r.params + ')' : ''), g.os, g.tfm, fmtNs(r.prevMean), fmtNs(r.mean), (pct > 0 ? '+' : '') + pct.toFixed(1) + '% ' + (r.v === 'R' ? 'slower' : 'faster')].join(' | ') + ' |');
+      lines.push('| ' + [g.suite, r.type + '.' + r.method + (r.params ? ' (' + r.params + ')' : ''), g.os, g.tfm, fmtNs(r.prevMean), fmtNs(r.mean), (pct > 0 ? '+' : '') + pct.toFixed(1) + '% ' + (r.v === 'R' ? 'slower' : 'faster')].map(mdCell).join(' | ') + ' |');
     }
     lines.push('');
   }
@@ -400,81 +533,103 @@ function summaryMarkdown(run, c, siteUrl) {
 
 // ---------------------------------------------------------------- main
 
+function compactTimestamp(iso) {
+  return iso.replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+}
+
 export function ingest(opts) {
   const dataDir = path.resolve(opts.data || 'docs/data');
-  const index = loadIndex(dataDir);
-  const e = process.env;
+  const e = opts.env || process.env;
   const sample = !!opts.sample;
+  fs.mkdirSync(runsDir(dataDir), { recursive: true });
 
   if (!sample && !opts['keep-samples']) {
-    for (const entry of index.runs.filter(r => r.sample)) { console.log('dropping sample run ' + entry.id); removeRun(dataDir, index, entry); }
+    for (const run of loadAllRuns(dataDir).filter(r => r.sample)) {
+      console.log('dropping sample run ' + run.id);
+      fs.unlinkSync(path.join(runsDir(dataDir), run.id + '.json'));
+    }
   }
 
   const legs = readLegs(path.resolve(opts.input));
-  if (legs.length === 0) throw new Error('No manifest.json found below ' + opts.input);
-  const first = legs[0].manifest;
+  const plan = opts.plan ? readJsonLenient(path.resolve(opts.plan)) : null;
+  if (legs.length === 0 && !plan) throw new Error('No manifest.json found below ' + opts.input);
+  const first = (legs[0] && legs[0].manifest) || {};
   const sha = String(opts.sha || first.sha || e.GITHUB_SHA || '0000000');
-  const timestamp = new Date(opts.timestamp || Date.now()).toISOString();
-  const runId = opts['run-id'] || first.runId || e.GITHUB_RUN_ID || null;
+  if (!/^[0-9a-f]{7,40}$/i.test(sha)) throw new Error('invalid sha: ' + sha);
+  const tsInput = opts.timestamp || first.timestamp || Date.now();
+  const tsDate = new Date(tsInput);
+  if (Number.isNaN(tsDate.getTime())) throw new Error('invalid timestamp: ' + tsInput);
+  let timestamp = tsDate.toISOString();
+  const runId = intOrNull(opts['run-id'] ?? e.GITHUB_RUN_ID ?? first.runId);
+  const runAttempt = runId === null ? null : (intOrNull(opts['run-attempt'] ?? e.GITHUB_RUN_ATTEMPT ?? first.runAttempt) ?? 1);
   const server = e.GITHUB_SERVER_URL || first.serverUrl || 'https://github.com';
   const repo = e.GITHUB_REPOSITORY || first.repository || null;
+  const job = opts.job || (plan && plan.job) || first.job || null;
 
-  // Re-running the aggregation for the same workflow run replaces the earlier ingestion.
-  if (runId && !sample) for (const entry of index.runs.filter(r => r.runId === runId)) { console.log('replacing run ' + entry.id); removeRun(dataDir, index, entry); }
+  // Immutable identity: (run id, attempt) when known, otherwise (timestamp, sha). All attempts of a
+  // workflow run share its trigger time; an already stored (run id, attempt) keeps its id and timestamp.
+  const stored = loadAllRuns(dataDir);
+  const sibling = runId !== null ? stored.find(r => intOrNull(r.runId) === runId) : null;
+  if (sibling && sibling.timestamp !== timestamp) {
+    console.log('run ' + runId + ' is already stored with trigger time ' + sibling.timestamp + '; keeping it (was ' + timestamp + ')');
+    timestamp = sibling.timestamp;
+  }
+  const same = runId !== null
+    ? stored.find(r => intOrNull(r.runId) === runId && intOrNull(r.runAttempt) === runAttempt)
+    : stored.find(r => r.timestamp === timestamp && r.sha === sha && (r.runId === null || r.runId === undefined));
+  const id = same ? same.id : compactTimestamp(timestamp) + '_' + sha.slice(0, 7) + (runId !== null ? '_r' + runId + 'a' + runAttempt : '');
+  if (same) console.log('re-ingesting run ' + id + ' (same workflow run attempt); its file is replaced, its id is kept');
 
-  let id = compactTimestamp(timestamp) + '_' + sha.slice(0, 7);
-  for (let n = 2; index.runs.some(r => r.id === id); n++) id = compactTimestamp(timestamp) + '_' + sha.slice(0, 7) + '-' + n;
-  const groups = legs.map(l => l.group).sort((a, b) => legKey(a).localeCompare(legKey(b)));
-  const prior = index.runs.filter(r => r.id !== id).sort((a, b) => b.timestamp.localeCompare(a.timestamp));
-  const prevRuns = compareWithHistory(groups, prior, cachingLoader(dataDir));
-
+  const groups = legs.map(l => l.group);
+  for (const g of groups) g.job ||= job;
+  const planned = plannedLegs(plan);
+  addMissingLegs(groups, planned, job);
+  groups.sort((a, b) => legKey(a).localeCompare(legKey(b)));
   const failures = groups.filter(g => g.failure).map(g => ({ suite: g.suite, os: g.os, tfm: g.tfm, status: g.status, ...g.failure }));
   for (const g of groups) delete g.failure;
   const run = {
     schema: SCHEMA, id, timestamp, sha, sha7: sha.slice(0, 7),
     ref: opts.ref || first.ref || e.GITHUB_REF || null,
     event: opts.event || e.GITHUB_EVENT_NAME || null,
-    runId, runAttempt: first.runAttempt || e.GITHUB_RUN_ATTEMPT || null,
-    runUrl: runId && repo ? server + '/' + repo + '/actions/runs/' + runId : null,
+    runId, runAttempt,
+    runUrl: runId !== null && repo ? server + '/' + repo + '/actions/runs/' + runId + (runAttempt > 1 ? '/attempts/' + runAttempt : '') : null,
     commitUrl: repo ? server + '/' + repo + '/commit/' + sha : null,
     repository: repo,
-    job: opts.job || first.job || null,
+    job,
+    smoke: groups.length > 0 && groups.every(g => isSmokeJob(g.job)),
     sample, note: opts.note || null,
     bdn: groups.map(g => g.bdn).find(Boolean) || null,
-    prevRuns, failures, groups,
+    plannedLegs: planned ? planned.length : null,
+    failures, groups,
   };
-  const file = 'runs/' + id + '.json';
-  writeJson(path.join(dataDir, file), serializeRun(run));
-  const c = counts(groups);
-  index.runs = index.runs.filter(r => r.id !== id);
-  index.runs.push({
-    id, file, timestamp, sha, sha7: run.sha7, ref: run.ref, event: run.event, runId, runAttempt: run.runAttempt,
-    runUrl: run.runUrl, commitUrl: run.commitUrl, job: run.job, sample, note: run.note,
-    suites: [...new Set(groups.map(g => g.suite))].sort(),
-    os: [...new Set(groups.map(g => g.os))].sort(),
-    tfms: [...new Set(groups.map(g => g.tfm))].sort(),
-    counts: c,
-  });
-  rebuildDerived(dataDir, index);
+  fs.writeFileSync(path.join(runsDir(dataDir), id + '.json'), JSON.stringify(serializeRun(run)) + '\n');
+  const index = rebuildAll(dataDir, opts);
+  const entry = index.runs.find(r => r.id === id);
+  const final = loadRunFile(path.join(runsDir(dataDir), id + '.json'));
 
-  const md = summaryMarkdown(run, c, opts['site-url']);
+  const md = summaryMarkdown(final, entry.counts, opts['site-url']);
   if (opts.summary) fs.writeFileSync(opts.summary, md);
-  if (e.GITHUB_STEP_SUMMARY) fs.appendFileSync(e.GITHUB_STEP_SUMMARY, md + '\n');
-  console.log(md);
-  return { id, file, counts: c };
+  if (e.GITHUB_STEP_SUMMARY && !opts.quiet) fs.appendFileSync(e.GITHUB_STEP_SUMMARY, md + '\n');
+  if (!opts.quiet) console.log(md);
+  return { id, file: entry.file, counts: entry.counts };
 }
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
+  const dataDir = path.resolve(opts.data || 'docs/data');
+  if (opts.prune) {
+    if (!opts.prune.length) { console.error('usage: ingest.mjs --prune <run-id> [<run-id> ...]'); process.exit(2); }
+    const res = prune(dataDir, opts.prune);
+    console.log('Removed ' + res.removed.length + ' run(s); rebuilt derived data for ' + res.index.runs.length + ' run(s).');
+    return;
+  }
   if (opts.rebuild) {
-    const dataDir = path.resolve(opts.data || 'docs/data');
-    const index = loadIndex(dataDir);
-    if (opts['drop-samples']) for (const entry of index.runs.filter(r => r.sample)) removeRun(dataDir, index, entry);
-    rebuildDerived(dataDir, index);
+    if (opts['drop-samples']) for (const run of loadAllRuns(dataDir).filter(r => r.sample)) fs.unlinkSync(path.join(runsDir(dataDir), run.id + '.json'));
+    const index = rebuildAll(dataDir);
     console.log('Rebuilt derived files for ' + index.runs.length + ' run(s).');
     return;
   }
-  if (!opts.input) { console.error('usage: ingest.mjs --input <dir> [--data docs/data] [--sample] | --rebuild'); process.exit(2); }
+  if (!opts.input) { console.error('usage: ingest.mjs --input <dir> [--data docs/data] [--plan plan.json] [--sample] | --rebuild | --prune <id...>'); process.exit(2); }
   const res = ingest(opts);
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, 'run-id=' + res.id + '\nrun-file=' + res.file + '\n');
 }

@@ -1,46 +1,99 @@
 name: Dependabot auto-merge
 
-# Approves Dependabot PRs and enables GitHub auto-merge (squash) for patch/minor updates.
-# The PR merges only after required status checks pass. Major updates are left for review.
-# Requires: Settings > General > "Allow auto-merge", and (for the approval step)
-# Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+# Squash-merges Dependabot patch/minor updates once every check on the PR's head commit succeeded.
+#
+# Why workflow_run and not pull_request + "gh pr merge --auto": master has no required status checks
+# and the repository does not allow auto-merge, so --auto would either fail or merge immediately
+# without waiting for CI. Instead this workflow runs after CI (or Pages) completes for a pull request
+# and merges only when, re-checked through the API at that moment:
+#   * the completed workflow run succeeded, was triggered by a pull_request and by dependabot[bot];
+#   * exactly one open PR into master has that run's head SHA, it is authored by dependabot[bot],
+#     comes from a branch of this repository and every commit on it is authored by dependabot[bot]
+#     and carries a verified signature;
+#   * every update-type in the Dependabot commit metadata is exactly semver-patch or semver-minor
+#     (missing or unknown metadata => no merge; majors are left for review);
+#   * ALL check runs and commit statuses on that SHA are complete and successful (skipped/neutral
+#     allowed), so a check that is still running defers the merge to the next completed workflow;
+#   * the merge itself is pinned to that SHA (REST "sha" parameter, the equivalent of
+#     "gh pr merge --match-head-commit"), so a push after the checks ran makes GitHub reject it.
+#
+# Why this is safe although workflow_run has write permissions: workflow_run always runs the workflow
+# file from the default branch in the base repository context, never the PR's version. This job does
+# not check out, build or execute any code from the PR; it only reads metadata through the API and
+# calls the merge endpoint. Event fields controlled by the PR (branch names, titles) are not used in
+# scripts; only the head SHA is used, after validating it is 40 hex characters. Dependabot-triggered
+# events get a read-only token by default, but the explicit job permissions below apply either way.
 
 on:
-  pull_request:
+  workflow_run:
+    workflows: [CI, Pages]
+    types: [completed]
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
+
+concurrency:
+  group: dependabot-automerge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
 
 jobs:
-  automerge:
+  merge:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'antomys/CuriousBenchmarks' }}
+    if: >-
+      github.repository == 'antomys/CuriousBenchmarks' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    permissions:
+      contents: write # merge the pull request (PUT /pulls/{n}/merge)
+      pull-requests: read # find the PR and list its commits
+      checks: read # read all check runs of the head commit
+      statuses: read # read commit statuses of the head commit
     steps:
-      - name: Fetch Dependabot metadata
-        id: meta
-        uses: dependabot/fetch-metadata@v3
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Approve
-        if: ${{ steps.meta.outputs.update-type != 'version-update:semver-major' }}
-        continue-on-error: true
-        run: gh pr review --approve "$PR_URL"
+      - name: Verify and merge
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::unexpected head SHA"; exit 1; }
+          skip() { echo "::notice::Not merging: $1"; exit 0; }
 
-      - name: Enable auto-merge (squash)
-        if: ${{ steps.meta.outputs.update-type != 'version-update:semver-major' }}
-        run: gh pr merge --auto --squash "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 1. Exactly one open Dependabot PR into master whose head is this SHA.
+          prs=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" --jq \
+            "[.[] | select(.state == \"open\" and .head.sha == \"$HEAD_SHA\" and .base.ref == \"master\" and .user.login == \"dependabot[bot]\" and .head.repo.full_name == \"$REPO\" and (.draft | not)) | .number]")
+          [ "$(jq 'length' <<<"$prs")" = 1 ] || skip "no unique open Dependabot PR into master with head $HEAD_SHA ($prs)"
+          pr=$(jq '.[0]' <<<"$prs")
+          echo "PR #$pr, head $HEAD_SHA"
 
-      - name: Note major update
-        if: ${{ steps.meta.outputs.update-type == 'version-update:semver-major' }}
-        env:
-          DEPS: ${{ steps.meta.outputs.dependency-names }}
-        run: echo "::notice::Major update of $DEPS - review manually."
+          # 2. Every commit on the PR is a verified Dependabot commit.
+          commits=$(gh api --paginate "repos/$REPO/pulls/$pr/commits" --jq '.[] | [(.author.login // ""), (.commit.verification.verified | tostring)] | @tsv')
+          [ -n "$commits" ] || skip "PR has no commits"
+          if grep -qv $'^dependabot\[bot\]\ttrue$' <<<"$commits"; then skip "PR contains commits not authored and verified as dependabot[bot]"; fi
+
+          # 3. Update types from the Dependabot metadata block: all must be exactly semver-patch or semver-minor.
+          types=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.commit.message' | sed -n 's/^[[:space:]]*update-type:[[:space:]]*//p' | tr -d '\r')
+          [ -n "$types" ] || skip "no update-type in the Dependabot commit metadata"
+          while IFS= read -r t; do
+            case "$t" in
+              version-update:semver-patch|version-update:semver-minor) ;;
+              *) skip "update-type '$t' requires a manual review" ;;
+            esac
+          done <<<"$types"
+          echo "Update types: $(tr '\n' ' ' <<<"$types")"
+
+          # 4. All check runs on the head SHA completed successfully (skipped/neutral allowed).
+          checks=$(gh api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs?per_page=100" --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')
+          [ -n "$checks" ] || skip "no check runs on $HEAD_SHA"
+          echo "$checks"
+          bad=$(awk -F'\t' '$2 != "completed" || ($3 != "success" && $3 != "skipped" && $3 != "neutral")' <<<"$checks")
+          [ -z "$bad" ] || skip "checks not (yet) successful: $(tr '\n' ';' <<<"$bad")"
+          grep -q $'\tsuccess$' <<<"$checks" || skip "no successful check run"
+
+          # 5. Commit statuses (e.g. external services), if any, must be green too.
+          read -r total state < <(gh api "repos/$REPO/commits/$HEAD_SHA/status" --jq '"\(.total_count) \(.state)"')
+          if [ "$total" != 0 ] && [ "$state" != success ]; then skip "combined commit status is $state"; fi
+
+          # 6. Squash-merge pinned to the verified head SHA (GitHub rejects it if the head moved).
+          gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=squash -f sha="$HEAD_SHA" --jq '.message'

@@ -9,6 +9,7 @@
 //   node scripts/plan-benchmarks.mjs [--suites "Enum,String"] [--os all|ubuntu-latest|...]
 //                                    [--tfms both|net10.0|net11.0] [--job short]
 // Writes GitHub step outputs when GITHUB_OUTPUT is set and always prints a JSON plan.
+// The "plan" output ({suites, tfms, oses, job}) is passed to scripts/ingest.mjs --plan.
 // Dependency-free: Node.js >= 18 built-ins only.
 
 import fs from 'node:fs';
@@ -97,6 +98,8 @@ function main() {
     'run-windows': oses.includes('windows-latest'),
     legs: suites.length * tfms.length * oses.length,
   };
+  // The planned matrix for scripts/ingest.mjs --plan: legs without an artifact become "missing" failures.
+  plan.plan = { suites, tfms, oses: oses.map(o => o.replace(/-latest$/, '')), job };
   if (process.env.GITHUB_OUTPUT) {
     const lines = Object.entries(plan).map(([k, v]) => k + '=' + (typeof v === 'string' ? v : JSON.stringify(v)));
     fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
