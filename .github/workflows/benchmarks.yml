@@ -1,0 +1,312 @@
+name: Benchmarks
+
+# Runs every BenchmarkDotNet suite on {ubuntu, macos, windows} x {net10.0, net11.0},
+# ingests the JSON reports into docs/data (committed to master by github-actions[bot])
+# and redeploys the GitHub Pages dashboard in the same run.
+#
+#   plan --> bench-ubuntu  --+                (read-only)              (contents: write)    (read-only)    (pages: write)
+#        +-> bench-windows --+--> ingest: ingest + check-site --> commit: ingest + check-site --> pages --> deploy
+#        +-> bench-macos   --+    data artifact, summary            + push docs/data           build      only if the
+#                                                                    (master + publish only)   artifact   upload succeeded
+#
+# Only the "commit" job can write to the repository, and it only runs on master with publish enabled.
+# It re-ingests on top of the current branch tip and runs check-site before every commit/push attempt,
+# so data that fails validation is never committed. Pushes made with GITHUB_TOKEN never trigger
+# workflows, so the results commit cannot loop; it also carries [skip ci] and only touches docs/data/**.
+#
+# Dependabot updates squash-merged by dependabot-automerge.yml (with GITHUB_TOKEN, which suppresses the
+# push trigger below) are benchmarked through a workflow_dispatch with default inputs sent by that workflow.
+#
+# Data: ingest.mjs only ever ADDS docs/data/sources/<id>.json (immutable source records; replaying the same
+# run attempt with identical content is a no-op, with different content an error) and regenerates the
+# derived files (runs/, index.json, latest.json, trends/).
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - 'docs/**'
+      - 'site/**'
+      - '**/*.md'
+      - '**/*.MD'
+      - 'assets/**'
+      - '.github/dependabot.yml'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/pages.yml'
+      - '.github/workflows/dependabot-automerge.yml'
+  schedule:
+    - cron: '17 3 * * 1' # weekly, Monday 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'BenchmarkDotNet job (dry = smoke test, short = default, medium = most precise and slowest)'
+        type: choice
+        options: [short, dry, medium]
+        default: short
+      suites:
+        description: 'Suites to run, comma separated (e.g. "Enum, String" or "Serializers.*"). Empty = all.'
+        type: string
+        default: ''
+      os:
+        description: 'Runner OS'
+        type: choice
+        options: [all, ubuntu-latest, macos-latest, windows-latest]
+        default: all
+      tfms:
+        description: 'Target framework(s)'
+        type: choice
+        options: [both, net10.0, net11.0]
+        default: both
+      publish:
+        description: 'Commit results to docs/data and deploy Pages (master only)'
+        type: boolean
+        default: true
+
+concurrency:
+  # One benchmark pipeline per branch at a time; a newer trigger waits (queued runs coalesce).
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+      tfms: ${{ steps.plan.outputs.tfms }}
+      job: ${{ steps.plan.outputs.job }}
+      run-ubuntu: ${{ steps.plan.outputs.run-ubuntu }}
+      run-macos: ${{ steps.plan.outputs.run-macos }}
+      run-windows: ${{ steps.plan.outputs.run-windows }}
+      plan: ${{ steps.plan.outputs.plan }}
+      trigger-time: ${{ steps.when.outputs.trigger-time }}
+    permissions:
+      contents: read
+      actions: read # read this run's created_at (stable across re-runs)
+    steps:
+      - uses: actions/checkout@v7
+      - name: Discover benchmark suites
+        id: plan
+        env:
+          BENCH_SUITES: ${{ inputs.suites }}
+          BENCH_OS: ${{ inputs.os }}
+          BENCH_TFMS: ${{ inputs.tfms }}
+          BENCH_JOB: ${{ inputs.job || 'short' }}
+        run: node scripts/plan-benchmarks.mjs
+      - name: Determine the run's trigger time
+        id: when
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # created_at of the workflow run is identical for every attempt, so a re-run keeps its
+          # place (and its id) in the history. Fallback: the benchmarked commit's committer date.
+          t=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at 2>/dev/null || true)
+          if [ -z "$t" ]; then t=$(git log -1 --format=%cI "$GITHUB_SHA"); echo "::warning::Using commit time $t as trigger time."; fi
+          echo "trigger-time=$t" >> "$GITHUB_OUTPUT"
+
+  # One reusable-workflow call per OS so each OS gets its own concurrency cap:
+  # macOS runners are scarce (5 concurrent on the free plan), Linux ones are plentiful.
+  bench-ubuntu:
+    needs: plan
+    if: ${{ needs.plan.outputs.run-ubuntu == 'true' }}
+    uses: ./.github/workflows/benchmark-leg.yml
+    with:
+      runner: ubuntu-latest
+      os-label: ubuntu
+      suites: ${{ needs.plan.outputs.suites }}
+      tfms: ${{ needs.plan.outputs.tfms }}
+      job: ${{ needs.plan.outputs.job }}
+      max-parallel: 8
+
+  bench-windows:
+    needs: plan
+    if: ${{ needs.plan.outputs.run-windows == 'true' }}
+    uses: ./.github/workflows/benchmark-leg.yml
+    with:
+      runner: windows-latest
+      os-label: windows
+      suites: ${{ needs.plan.outputs.suites }}
+      tfms: ${{ needs.plan.outputs.tfms }}
+      job: ${{ needs.plan.outputs.job }}
+      max-parallel: 6
+
+  bench-macos:
+    needs: plan
+    if: ${{ needs.plan.outputs.run-macos == 'true' }}
+    uses: ./.github/workflows/benchmark-leg.yml
+    with:
+      runner: macos-latest
+      os-label: macos
+      suites: ${{ needs.plan.outputs.suites }}
+      tfms: ${{ needs.plan.outputs.tfms }}
+      job: ${{ needs.plan.outputs.job }}
+      max-parallel: 3
+
+  ingest:
+    name: ingest & validate results
+    needs: [plan, bench-ubuntu, bench-windows, bench-macos]
+    # Runs even when some legs failed: partial results are still useful and failures are recorded.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read # artifacts of the same run are downloaded with the runtime token, no extra scope
+    env:
+      SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+          persist-credentials: false
+
+      - name: Download leg artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bdn-*
+          path: raw
+
+      - name: Ingest BenchmarkDotNet JSON
+        env:
+          PLAN_JSON: ${{ needs.plan.outputs.plan }}
+          BENCH_JOB: ${{ needs.plan.outputs.job }}
+          TRIGGER_TIME: ${{ needs.plan.outputs.trigger-time }}
+        run: |
+          node --version
+          mkdir -p raw
+          printf '%s' "$PLAN_JSON" > "$RUNNER_TEMP/plan.json"
+          # Planned legs without an artifact are recorded as "missing artifact" failures.
+          node scripts/ingest.mjs --input raw --data docs/data --plan "$RUNNER_TEMP/plan.json" --job "$BENCH_JOB" \
+            --sha "$GITHUB_SHA" --timestamp "$TRIGGER_TIME" --site-url "$SITE_URL"
+
+      - name: Validate site and data
+        run: node scripts/check-site.mjs
+
+      - name: Upload processed data
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-data-${{ github.run_id }}-${{ github.run_attempt }}
+          path: docs/data
+          # The repository caps artifact retention at 3 days.
+          retention-days: 3
+
+  commit:
+    name: commit docs/data to master
+    needs: [plan, ingest]
+    # The only job with write access to the repository: master + publish only, and only when the
+    # read-only ingest job produced data that passed check-site.
+    if: ${{ !cancelled() && needs.ingest.result == 'success' && github.ref == 'refs/heads/master' && (github.event_name != 'workflow_dispatch' || inputs.publish) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # push the results commit (nothing else)
+    outputs:
+      data-sha: ${{ steps.commit.outputs.data-sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Branch tip (not the benchmarked SHA) so the results commit fast-forwards.
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
+
+      - name: Download leg artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bdn-*
+          path: raw
+
+      - name: Ingest, validate, commit and push
+        id: commit
+        env:
+          PLAN_JSON: ${{ needs.plan.outputs.plan }}
+          BENCH_JOB: ${{ needs.plan.outputs.job }}
+          TRIGGER_TIME: ${{ needs.plan.outputs.trigger-time }}
+        run: |
+          set -euo pipefail
+          mkdir -p raw
+          printf '%s' "$PLAN_JSON" > "$RUNNER_TEMP/plan.json"
+          regenerate() {
+            # Adds this attempt's immutable source record (an identical replay is a no-op) and rebuilds the
+            # derived files from sources/*.json, so re-ingesting on a new tip is safe. Never commit data that fails validation.
+            node scripts/ingest.mjs --input raw --data docs/data --plan "$RUNNER_TEMP/plan.json" --job "$BENCH_JOB" \
+              --sha "$GITHUB_SHA" --timestamp "$TRIGGER_TIME" --quiet
+            node scripts/check-site.mjs
+          }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          msg="chore(bench): ${BENCH_JOB} results for ${GITHUB_SHA::7} (run ${GITHUB_RUN_ID}, attempt ${GITHUB_RUN_ATTEMPT}) [skip ci]"
+          regenerate
+          git add docs/data
+          if git diff --cached --quiet; then
+            echo 'No data changes to commit.'
+            echo "data-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          git commit -q -m "$msg"
+          for attempt in 1 2 3 4 5; do
+            if git push -q origin "HEAD:$GITHUB_REF_NAME"; then
+              echo "Pushed on attempt $attempt."
+              echo "data-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            echo "::warning::Push attempt $attempt failed; regenerating data on top of the new tip."
+            sleep $((attempt * 15))
+            git fetch -q origin "$GITHUB_REF_NAME"
+            git reset -q --hard "origin/$GITHUB_REF_NAME"
+            regenerate
+            git add docs/data
+            if git diff --cached --quiet; then
+              echo 'Data already up to date on the new tip.'
+              echo "data-sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            git commit -q -m "$msg"
+          done
+          echo '::error::Could not push results to master (branch protection? see README "CI & results").'
+          exit 1
+
+  pages:
+    name: build Pages artifact
+    needs: commit
+    if: ${{ !cancelled() && needs.commit.result == 'success' && needs.commit.outputs.data-sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.commit.outputs.data-sha }}
+          persist-credentials: false
+      - name: Validate site and data
+        run: node scripts/check-site.mjs
+      - name: Assemble Pages artifact
+        run: node scripts/build-site.mjs --out _site
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: pages
+    # Deploy only when the Pages artifact was built and uploaded successfully.
+    if: ${{ !cancelled() && needs.pages.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: github-pages-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/configure-pages@v6
+      - id: deployment
+        uses: actions/deploy-pages@v5

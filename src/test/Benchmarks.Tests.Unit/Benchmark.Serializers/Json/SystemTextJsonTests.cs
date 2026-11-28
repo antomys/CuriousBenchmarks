@@ -33,14 +33,13 @@ public sealed class SystemTextJsonTests
     public void SystemTextJsonSerialize_Returns_ValidString()
     {
         // Arrange
-        var expectedString = TestsBase.GetTestString();
         var expectedModels = TestsBase.GetTestModels();
 
         // Act
         var actualString = JsonSerializer.Serialize(expectedModels);
 
         // Assert
-        actualString.Should().BeEquivalentTo(expectedString);
+        TestsBase.AssertSerializedModels(actualString);
     }
 
     /// <summary>
@@ -67,13 +66,12 @@ public sealed class SystemTextJsonTests
     public void SystemTextJsonSerializeBytes_Returns_ValidString()
     {
         // Arrange
-        var expectedBytes = TestsBase.GetTestBytes();
         var expectedModels = TestsBase.GetTestModels();
 
         // Act
         var actualBytes = JsonSerializer.SerializeToUtf8Bytes(expectedModels);
 
         // Assert
-        actualBytes.Should().BeEquivalentTo(expectedBytes);
+        TestsBase.AssertSerializedModels(actualBytes);
     }
 }

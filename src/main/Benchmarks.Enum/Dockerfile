@@ -1,21 +1,16 @@
-﻿FROM mcr.microsoft.com/dotnet/runtime:8.0 AS base
-USER $APP_UID
-WORKDIR /app
-
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
-ARG BUILD_CONFIGURATION=Release
-WORKDIR /src
-COPY ["Benchmark.Enum/Benchmark.Enum.csproj", "Benchmark.Enum/"]
-RUN dotnet restore "Benchmark.Enum/Benchmark.Enum.csproj"
-COPY . .
-WORKDIR "/src/Benchmark.Enum"
-RUN dotnet build "Benchmark.Enum.csproj" -c $BUILD_CONFIGURATION -o /app/build
-
-FROM build AS publish
-ARG BUILD_CONFIGURATION=Release
-RUN dotnet publish "Benchmark.Enum.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false
-
-FROM base AS final
-WORKDIR /app
-COPY --from=publish /app/publish .
-ENTRYPOINT ["dotnet", "Benchmark.Enum.dll"]
+# BenchmarkDotNet compiles a harness at run time, so keep the SDK and project sources.
+ARG DOTNET_VERSION=10.0
+FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_VERSION} AS target-runtime
+FROM mcr.microsoft.com/dotnet/sdk:11.0
+COPY --from=target-runtime /usr/share/dotnet/shared/ /usr/share/dotnet/shared/
+ARG DOTNET_VERSION
+ENV TargetFrameworks=net${DOTNET_VERSION}
+WORKDIR /suite
+COPY --chown=app:app global.json Directory.Build.props Directory.Packages.props ./
+COPY --chown=app:app src/main/ src/main/
+WORKDIR /suite/src/main/Benchmarks.Enum
+USER app
+RUN dotnet build -c Release -f "$TargetFrameworks"
+RUN ln -s "bin/Release/$TargetFrameworks/Benchmarks.Enum" benchmark
+ENTRYPOINT ["./benchmark"]
+CMD ["--filter", "*"]

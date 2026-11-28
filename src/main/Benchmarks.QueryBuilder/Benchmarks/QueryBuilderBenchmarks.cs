@@ -11,7 +11,7 @@ namespace Benchmarks.QueryBuilder.Benchmarks;
 /// <summary>
 ///     Query building methods benchmarks.
 /// </summary>
-[MemoryDiagnoser, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
+[CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByParams), MarkdownExporterAttribute.GitHub, CsvMeasurementsExporter, ExcludeFromCodeCoverage]
 public class QueryBuilderBenchmarks
 {

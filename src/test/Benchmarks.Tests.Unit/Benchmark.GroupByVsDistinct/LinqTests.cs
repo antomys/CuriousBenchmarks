@@ -74,8 +74,8 @@ public sealed class LinqTests
 
     private void Setup(int generationSize)
     {
-        var faker = new Faker<SimpleModel>();
-        var genericFaker = new Faker();
+        var faker = new Faker<SimpleModel>().UseSeed(420).UseDateTimeReference(new DateTime(2025, 1, 1));
+        var genericFaker = new Faker { Random = new Randomizer(422), DateTimeReference = new DateTime(2025, 1, 1) };
 
         _testModelsList = faker
             .RuleFor(simpleModel => simpleModel.Integer, fakerSetter => fakerSetter.Random.Int())
@@ -91,7 +91,7 @@ public sealed class LinqTests
             .RuleFor(simpleModel => simpleModel.TestModelId, fakerSetter => fakerSetter.Random.String2(20))
             .Generate(generationSize));
 
-        var testModelFaker = new Faker<InnerModel>();
+        var testModelFaker = new Faker<InnerModel>().UseSeed(421).UseDateTimeReference(new DateTime(2025, 1, 1));
 
         _innerTestModels = testModelFaker
             .RuleFor(innerModel => innerModel.InnerId, fakerSetter => fakerSetter.Random.String2(20))

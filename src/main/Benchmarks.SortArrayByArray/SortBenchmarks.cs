@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Engines;
@@ -8,7 +8,7 @@ using Bogus;
 
 namespace Benchmarks.SortArrayByArray;
 
-[MemoryDiagnoser, AllStatisticsColumn, CategoriesColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
+[AllStatisticsColumn, CategoriesColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), ExcludeFromCodeCoverage]
 public class SortBenchmarks
 {
@@ -21,8 +21,28 @@ public class SortBenchmarks
     ///     Parameter for model count.
     ///     **NOTE: ** Intentionally left public for BenchmarkDotNet Params.
     /// </summary>
-    [Params(10, 100000)]
+    [ParamsSource(nameof(Sizes))]
     public int Size { get; set; }
+
+    /// <summary>
+    ///     Model counts to benchmark: 10 and 10000 by default.
+    ///     100000 is added only when BENCH_SORT_LARGE=1, because the nested-loop and
+    ///     Array.IndexOf variants (OrderV2, OrderV3, OrderV3Improved) are very slow at that size.
+    ///     **NOTE: ** Intentionally public for BenchmarkDotNet ParamsSource.
+    /// </summary>
+    public static IEnumerable<int> Sizes
+    {
+        get
+        {
+            yield return 10;
+            yield return 10000;
+
+            if (Environment.GetEnvironmentVariable("BENCH_SORT_LARGE") == "1")
+            {
+                yield return 100000;
+            }
+        }
+    }
     
     [GlobalSetup]
     public void Setup()
@@ -44,7 +64,7 @@ public class SortBenchmarks
         _ids = anotherModels
             .Select(model => model.Id)
             .Union(_models.Select(model => model.Id))
-            .Shuffle()
+            .Randomize()
             .ToArray();
     }
 

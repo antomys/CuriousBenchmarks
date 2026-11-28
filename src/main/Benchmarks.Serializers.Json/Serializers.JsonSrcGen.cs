@@ -7,6 +7,11 @@ public partial class Serializers
 {
     private readonly static JsonConverter JsonConverter = new();
 
+    // JsonSrcGen reuses the passed array only when its length equals the parsed element count (non-empty payloads),
+    // otherwise it allocates a fresh one. A zero-length array is therefore never written to, so sharing it is safe
+    // and avoids a per-call allocation inside the measured method.
+    private readonly static SimpleSrcGenModel[] EmptyDestination = Array.Empty<SimpleSrcGenModel>();
+
     /// <summary>
     ///     Serializes with <see cref="JsonConverter" /> to string.
     /// </summary>
@@ -15,7 +20,7 @@ public partial class Serializers
     /// </returns>
     public static SimpleSrcGenModel?[]? JsonSrcGenDeserializeSimpleString(string testString)
     {
-        return JsonConverter.FromJson(new List<SimpleSrcGenModel>().ToArray(), testString);
+        return JsonConverter.FromJson(EmptyDestination, testString);
     }
 
     /// <summary>
@@ -26,7 +31,7 @@ public partial class Serializers
     /// </returns>
     public static SimpleSrcGenModel?[]? JsonSrcGenDeserializeSimpleByte(byte[] testBytes)
     {
-        return JsonConverter.FromJson(new List<SimpleSrcGenModel>().ToArray(), testBytes);
+        return JsonConverter.FromJson(EmptyDestination, testBytes);
     }
 
     /// <summary>

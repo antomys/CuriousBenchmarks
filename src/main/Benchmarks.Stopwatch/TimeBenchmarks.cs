@@ -1,11 +1,10 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Order;
 
 namespace Benchmarks.Stopwatch;
 
-[MemoryDiagnoser]
 [CategoriesColumn]
 [AllStatisticsColumn]
 [Orderer(SummaryOrderPolicy.FastestToSlowest)]

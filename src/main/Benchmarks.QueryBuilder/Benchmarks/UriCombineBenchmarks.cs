@@ -9,7 +9,7 @@ namespace Benchmarks.QueryBuilder.Benchmarks;
 /// <summary>
 ///     Url combination benchmarks.
 /// </summary>
-[MemoryDiagnoser, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
+[CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), MarkdownExporterAttribute.GitHub, CsvMeasurementsExporter, ExcludeFromCodeCoverage]
 public class UriCombineBenchmarks
 {

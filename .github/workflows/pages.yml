@@ -1,0 +1,64 @@
+name: Pages
+
+# Redeploys the results dashboard when the site or the data change on master through a
+# normal (human) push. Results commits from benchmarks.yml use GITHUB_TOKEN + [skip ci] and
+# are deployed by that workflow itself, so this never loops. PRs only validate.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'site/**'
+      - 'docs/data/**'
+      - 'scripts/**'
+      - '.github/workflows/pages.yml'
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'docs/data/**'
+      - 'scripts/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test data scripts
+        run: node --test scripts/test/ingest.test.mjs
+      - name: Validate site and data
+        run: node scripts/check-site.mjs
+      - name: Assemble site
+        run: node scripts/build-site.mjs --out _site
+      - name: Upload Pages artifact
+        if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    # Deploy only when the build job (including the artifact upload) succeeded.
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: github-pages-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/configure-pages@v6
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -13,6 +13,8 @@
 
 ## Reasons and Introduction
 
+All libraries serialize identical data for a given collection size. A single Bogus dataset (seed `20240426`) supplies the input records; deserialization setup uses the same seeded records to build each library’s payload.
+
 The main purpose is to compare different binary serializers:
 
 * [MemoryPack](https://github.com/Cysharp/MemoryPack)

@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using Benchmarks.Serializers.Json.Extensions;
 using Benchmarks.Tests.Unit.Benchmark.Serializers.Models;
 using FluentAssertions;
@@ -35,14 +35,13 @@ public sealed class NewtonsoftJsonTests
     public void NewtonsoftSerialize_Returns_ValidString()
     {
         // Arrange
-        var expectedString = TestsBase.GetTestString();
         var expectedModels = TestsBase.GetTestModels();
 
         // Act
         var actualString = JsonConvert.SerializeObject(expectedModels, Formatting.None, JsonServiceExtensions.NewtonsoftOptions);
 
         // Assert
-        actualString.Should().BeEquivalentTo(expectedString);
+        TestsBase.AssertSerializedModels(actualString);
     }
 
     /// <summary>

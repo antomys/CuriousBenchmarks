@@ -1,0 +1,56 @@
+# Codecov configuration - https://docs.codecov.com/docs/codecov-yaml
+#
+# Coverage comes from src/test/Benchmarks.Tests.Unit (uploaded by ci.yml from the ubuntu-latest/net11.0
+# leg only, flag "unittests"). This repository is a collection of BenchmarkDotNet suites: the unit tests
+# verify the services and helpers that the benchmarks measure (that they return correct results), while
+# the benchmark classes themselves, the entry points and the BenchmarkDotNet configuration are exercised
+# by the Benchmarks workflow (benchmarks.yml + scripts/verify-bdn.mjs), not by unit tests. Gating pull
+# requests on the patch coverage of benchmark code is therefore noise (e.g. codecov/patch at 20 % on a
+# PR that only adds a benchmark), so:
+#   * project status: guards against real regressions of the tested code (auto target = base commit's
+#     coverage, a drop of more than 2 percentage points fails);
+#   * patch status: informational only (reported, never failing);
+#   * benchmark classes, entry points, BenchmarkDotNet configs, generated code and the test project itself
+#     are excluded from the numbers.
+# dependabot-automerge.yml requires codecov/project to be successful when it is reported.
+
+codecov:
+  require_ci_to_pass: true
+
+coverage:
+  precision: 2
+  round: down
+  range: "50...90"
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 2%
+        flags: [unittests]
+    patch:
+      default:
+        informational: true
+
+comment:
+  layout: "condensed_header, diff, flags, files"
+  require_changes: true
+
+ignore:
+  # BenchmarkDotNet entry points and shared runner/configuration code
+  - "src/main/**/Program.cs"
+  - "src/main/BenchmarkCli.cs"
+  - "src/main/*BenchmarkConfig.cs"
+  # benchmark classes (measured by benchmarks.yml, not unit-tested by design)
+  - "src/main/**/Benchmarks/**"
+  - "src/main/**/*Benchmark.cs"
+  - "src/main/**/*Benchmark.*.cs"
+  - "src/main/**/*Benchmarks.cs"
+  - "src/main/**/*Benchmarks.*.cs"
+  # generated code (FlatBuffers compiler output, source generators, build intermediates)
+  - "src/main/**/*FlatBufferModel*.cs"
+  - "**/*.g.cs"
+  - "**/*.generated.cs"
+  - "**/*.Designer.cs"
+  - "**/obj/**"
+  # the test project is not the code under test
+  - "src/test/**"

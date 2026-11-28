@@ -1,8 +1,3 @@
-﻿using BenchmarkDotNet.Running;
-using Benchmarks.Serializers.Json.Models;
-using JsonSrcGen;
+using Benchmarks;
 
-[assembly: JsonArray(typeof(ComplexSrcGenModel))]
-[assembly: JsonArray(typeof(SimpleSrcGenModel))]
-
-BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run();
+return BenchmarkCli.Run(typeof(Program).Assembly, args);

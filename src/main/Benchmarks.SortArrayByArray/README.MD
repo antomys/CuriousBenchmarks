@@ -1,13 +1,18 @@
-﻿# SortArrayByArray.SortBenchmarks Performance Benchmarks
+# SortArrayByArray.SortBenchmarks Performance Benchmarks
 
 ## Purpose
 To compare the throughput, latency, and memory allocation of three different “order” implementations (V1 baseline, V1 Improved, and V2) in our `SortArrayByArray` routine. We want to identify which variant delivers the best performance and lowest GC pressure under both small and large input sizes.
 
 ## Overview
-We used BenchmarkDotNet v0.15.1 on Windows 11 (.NET 9.0.6, X64 RyuJIT AVX2) to measure each method’s mean execution time, throughput (ops/sec), and allocation per operation. Two input sizes were tested:
+We used BenchmarkDotNet v0.15.1 on Windows 11 (.NET 9.0.6, X64 RyuJIT AVX2) to measure each method’s mean execution time, throughput (ops/sec), and allocation per operation. Results below were recorded with two input sizes (10 and 100 000 elements).
 
-- **Small array**: 10 elements
-- **Large array**: 100 000 elements
+### Benchmark sizes (`Size` parameter)
+By default the benchmark runs with sizes **10 and 10 000** (`ParamsSource`). The 100 000 size is slow for the O(n²) variants, so it is only added when the environment variable `BENCH_SORT_LARGE=1` is set, e.g. `$env:BENCH_SORT_LARGE='1'` in PowerShell before running.
+
+## Caveats
+
+- `OrderV3` and `OrderV3Improved` take only the first matching model for each ID in `_ids`. They omit models whose IDs are absent and skip additional models with a matching ID. By contrast, `OrderV1`, `OrderV1Improved`, and `OrderV2` retain every model and place unmatched models last. The current setup includes every model ID in `_ids`, so it does not exercise the missing-ID case.
+- `OrderV4` sorts `_models` in place. After its first invocation, later invocations in the same benchmark run receive already sorted input. It also sorts unmatched models first (their lookup index is `-1`) and does not guarantee the original order of ties.
 
 ## Benchmark Results
 

@@ -1,18 +1,17 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using Benchmarks.Serializers.Models;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Order;
-using Bogus;
 
 namespace Benchmarks.Serializers.Binary.Benchmarks;
 
-[MemoryDiagnoser, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
+[CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), ExcludeFromCodeCoverage]
 public class SerializationBenchmark
 {
     /// <summary>
-    ///     Collection of testing <see cref="ComplexModel" />.
+    ///     Collection of testing <see cref="SimpleModel" />.
     /// </summary>
     private SimpleModel[] _simpleModels = [];
 
@@ -29,12 +28,7 @@ public class SerializationBenchmark
     [GlobalSetup]
     public void Setup()
     {
-        _simpleModels = new Faker<SimpleModel>()
-            .RuleFor(model => model.TestBool, faker => faker.Random.Bool())
-            .RuleFor(model => model.TestInt, faker => faker.Random.Int())
-            .RuleFor(model => model.TestString, faker => faker.Name.FullName())
-            .Generate(CollectionSize)
-            .ToArray();
+        _simpleModels = SerializerBenchmarkData.Create(CollectionSize);
     }
     
     [BenchmarkCategory(Group.SerializationByte), Benchmark]

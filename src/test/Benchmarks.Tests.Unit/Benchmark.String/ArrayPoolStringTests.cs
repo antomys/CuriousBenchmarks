@@ -1,4 +1,4 @@
-﻿using Benchmarks.String.Services;
+using Benchmarks.String.Services;
 using Bogus;
 
 namespace Benchmarks.Tests.Unit.Benchmark.String;
@@ -8,7 +8,7 @@ namespace Benchmarks.Tests.Unit.Benchmark.String;
 /// </summary>
 public sealed class ArrayPoolStringTests
 {
-    private readonly static Faker Faker = new();
+    private readonly Faker _faker = new() { Random = new Randomizer(420) };
 
     /// <summary>
     ///     Test of 'ArrayPoolStringService.ToDashFormat' method.
@@ -17,9 +17,9 @@ public sealed class ArrayPoolStringTests
     public void ToDashFormat_Returns_RightDashedView()
     {
         // Arrange
-        var firstValue = $"{Faker.Random.String2(10)} {Faker.Random.String2(5)}";
-        var secondValue = Faker.Random.String2(10);
-        var thirdValue = Faker.Random.String2(10);
+        var firstValue = $"{_faker.Random.String2(10)} {_faker.Random.String2(5)}";
+        var secondValue = _faker.Random.String2(10);
+        var thirdValue = _faker.Random.String2(10);
 
         var expectedString = $"{firstValue} - {secondValue}";
         var expectedCollectionString = $"{firstValue} - {secondValue} - {thirdValue}";
@@ -41,12 +41,12 @@ public sealed class ArrayPoolStringTests
     public void ToLinkFormat_Returns_RightLink()
     {
         // Arrange
-        var firstValue1 = Faker.Random.String2(10);
-        var firstValue2 = Faker.Random.String2(10);
-        var secondValue = Faker.Random.String2(10);
-        var thirdValue = Faker.Random.String2(10);
+        var firstValue1 = _faker.Random.String2(10);
+        var firstValue2 = _faker.Random.String2(10);
+        var secondValue = _faker.Random.String2(10);
+        var thirdValue = _faker.Random.String2(10);
 
-        var additionalString = Faker.Random.String2(60);
+        var additionalString = _faker.Random.String2(60);
         var firstValue = $"{firstValue1} {firstValue2}";
 
         var expectedOneValue = $"{firstValue1}-{firstValue2}";
@@ -81,7 +81,7 @@ public sealed class ArrayPoolStringTests
         const char existingChar = ' ';
         const char nonExistingChar = '/';
 
-        var inputString = $"{Faker.Random.String2(10)}{existingChar}{Faker.Random.String2(5)}";
+        var inputString = $"{_faker.Random.String2(10)}{existingChar}{_faker.Random.String2(5)}";
 
         // Act
         var actualExistingResult = ArrayPoolStringService.Contains(inputString, c => c is existingChar);

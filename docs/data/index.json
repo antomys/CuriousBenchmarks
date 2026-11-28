@@ -1,0 +1,101 @@
+{
+ "schema": 2,
+ "updated": "2026-11-28T20:18:54.995Z",
+ "latest": "20261128T185500Z_321c696",
+ "suites": [
+  "Benchmarks.CollectionSize",
+  "Benchmarks.Enum"
+ ],
+ "runs": [
+  {
+   "id": "20261128T185500Z_321c696",
+   "file": "runs/20261128T185500Z_321c696.json",
+   "timestamp": "2026-11-28T18:55:00.000Z",
+   "sha": "321c696db39f50b6d29699b48bd80c536620695a",
+   "sha7": "321c696",
+   "ref": null,
+   "event": null,
+   "runId": null,
+   "runAttempt": null,
+   "runUrl": null,
+   "commitUrl": null,
+   "job": "short",
+   "smoke": false,
+   "superseded": null,
+   "sample": true,
+   "note": "Sample: real local BenchmarkDotNet run on a Windows laptop (Enum: short job, CollectionSize: dry job). Not CI data.",
+   "suites": [
+    "Benchmarks.CollectionSize",
+    "Benchmarks.Enum"
+   ],
+   "os": [
+    "windows"
+   ],
+   "tfms": [
+    "net10.0",
+    "net11.0"
+   ],
+   "counts": {
+    "cases": 56,
+    "regressions": 9,
+    "improvements": 6,
+    "unchanged": 41,
+    "new": 0,
+    "unavailable": 0,
+    "allocRegressions": 0,
+    "allocImprovements": 13,
+    "legs": 4,
+    "plannedLegs": 4,
+    "failedLegs": 0,
+    "partialLegs": 0,
+    "missingLegs": 0,
+    "smokeLegs": 2
+   }
+  },
+  {
+   "id": "20261127T180000Z_321c696",
+   "file": "runs/20261127T180000Z_321c696.json",
+   "timestamp": "2026-11-27T18:00:00.000Z",
+   "sha": "321c696db39f50b6d29699b48bd80c536620695a",
+   "sha7": "321c696",
+   "ref": null,
+   "event": null,
+   "runId": null,
+   "runAttempt": null,
+   "runUrl": null,
+   "commitUrl": null,
+   "job": "short",
+   "smoke": false,
+   "superseded": null,
+   "sample": true,
+   "note": "Sample baseline: synthetic modification of the local run (some cases scaled by 0.75x or 1.3x, some allocations by 1.5x) so that deltas render.",
+   "suites": [
+    "Benchmarks.CollectionSize",
+    "Benchmarks.Enum"
+   ],
+   "os": [
+    "windows"
+   ],
+   "tfms": [
+    "net10.0",
+    "net11.0"
+   ],
+   "counts": {
+    "cases": 56,
+    "regressions": 0,
+    "improvements": 0,
+    "unchanged": 0,
+    "new": 56,
+    "unavailable": 0,
+    "allocRegressions": 0,
+    "allocImprovements": 0,
+    "legs": 4,
+    "plannedLegs": 4,
+    "failedLegs": 0,
+    "partialLegs": 0,
+    "missingLegs": 0,
+    "smokeLegs": 2
+   }
+  }
+ ]
+}

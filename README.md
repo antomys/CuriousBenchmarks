@@ -18,7 +18,9 @@
 [![LinkedIn][linkedin-shield]][linkedin-url]
 
 ![GitHub last commit](https://img.shields.io/github/last-commit/antomys/CuriousBenchmarks.svg)
-[![.NET Core](https://github.com/antomys/CuriousBenchmarks/actions/workflows/dotnet-ci.yml/badge.svg?branch=master)](https://github.com/antomys/CuriousBenchmarks/actions/workflows/dotnet-ci.yml)
+[![CI](https://github.com/antomys/CuriousBenchmarks/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/antomys/CuriousBenchmarks/actions/workflows/ci.yml)
+[![Benchmarks](https://github.com/antomys/CuriousBenchmarks/actions/workflows/benchmarks.yml/badge.svg?branch=master)](https://github.com/antomys/CuriousBenchmarks/actions/workflows/benchmarks.yml)
+[![Results](https://img.shields.io/badge/results-GitHub%20Pages-4b2bb8)](https://antomys.github.io/CuriousBenchmarks/)
 [![codecov](https://codecov.io/gh/antomys/CuriousBenchmarks/branch/master/graph/badge.svg?token=8L4HN9FAIV)](https://app.codecov.io/gh/antomys/CuriousBenchmarks)
 
 <!-- PROJECT LOGO -->
@@ -33,10 +35,10 @@
   <p align="center">
     A repository housing targeted investigations and performance analyses of various .NET development approaches, offering developers insights into optimization techniques and architectural decisions.
     <br />
-    <a href="https://antomys.github.io/CuriousBenchmarks"><strong>Explore the docs (Work in progress)»</strong></a>
+    <a href="https://antomys.github.io/CuriousBenchmarks/"><strong>Explore the benchmark results »</strong></a>
     <br />
     <br />
-    <a href="https://antomys.github.io/CuriousBenchmarks">View Documentation (Work in Progress)</a>
+    <a href="https://antomys.github.io/CuriousBenchmarks/">Results dashboard</a>
     ·
     <a href="https://github.com/antomys/CuriousBenchmarks/issues/new?labels=bug&template=bug-report---.md">Report Bug</a>
     ·
@@ -62,6 +64,8 @@
         <li><a href="#installation">Installation</a></li>
       </ul>
     </li>
+    <li><a href="#results">Results</a></li>
+    <li><a href="#ci--results">CI &amp; results</a></li>
     <li><a href="#usage">Usage</a></li>
     <li><a href="#roadmap">Roadmap</a></li>
     <li><a href="#contributing">Contributing</a></li>
@@ -192,47 +196,92 @@ A curated collection of in-depth studies exploring various .NET development appr
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
+<!-- RESULTS -->
+## Results
+
+Up-to-date results for every benchmark live on the dashboard: **[antomys.github.io/CuriousBenchmarks](https://antomys.github.io/CuriousBenchmarks/)**.
+It shows the latest run, what got slower or faster since the previous run, .NET 10 vs .NET 11, Ubuntu vs Windows vs macOS,
+and the history of any single benchmark. Lower is better everywhere; numbers come from shared GitHub-hosted runners, so treat
+small changes as noise and check the trend before drawing conclusions.
+
+## CI & results
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| [`ci.yml`](.github/workflows/ci.yml) | push / PR to `master` | Builds and runs the unit tests on `ubuntu`, `macos`, `windows` × `net10.0`, `net11.0`; uploads TRX results (kept 3 days); Codecov from ubuntu/net11.0 (see [`codecov.yml`](codecov.yml): project coverage may not drop by more than 2 points, patch coverage is informational because benchmark classes are deliberately not unit-tested). |
+| [`benchmarks.yml`](.github/workflows/benchmarks.yml) | push to `master`, weekly (Mon 03:17 UTC), manual | Runs every `src/main/Benchmarks.*` executable with BenchmarkDotNet on the same 3 × 2 matrix, ingests the JSON reports into [`docs/data`](docs/data), commits them to `master` (`[skip ci]`) and redeploys GitHub Pages. Manual runs can pick the job (`dry`/`short`/`medium`), suites, OS and TFM. |
+| [`pages.yml`](.github/workflows/pages.yml) | changes to `site/`, `docs/data/`, `scripts/` | Tests the data scripts, validates and redeploys the dashboard (PRs: validation only). |
+| [`dependabot-automerge.yml`](.github/workflows/dependabot-automerge.yml) | CI (`ci.yml`) completed for a PR | Squash-merges a Dependabot PR only if the latest CI run for its head SHA succeeded with all six matrix jobs green, the PR has exactly one verified Dependabot commit whose updates are all semver-patch or semver-minor, and every other check/status (e.g. `codecov/project`) succeeded; the merge is pinned to that SHA. Because a `GITHUB_TOKEN` merge triggers no `push` workflows, it then dispatches `benchmarks.yml` on `master` (default inputs) when the update touches benchmarked code. It never checks out or runs PR code. |
+
+Data flow: each benchmark leg runs BenchmarkDotNet, then [`scripts/verify-bdn.mjs`](scripts/verify-bdn.mjs) fails the leg if no
+`*-report-full-compressed.json` was produced or a case has no statistics; the report plus a small environment manifest is
+uploaded either way (raw output is kept **3 days**, the repository's artifact-retention cap). A read-only `ingest` job runs
+[`scripts/ingest.mjs`](scripts/ingest.mjs) with the planned matrix: a leg's identity comes from its artifact name
+(`bdn-<os>-<tfm>-<suite>`) and must be planned, a missing or mismatching manifest makes it a failed leg, and planned legs
+without an artifact are recorded as *missing*. It appends one immutable source record per workflow run attempt under
+`docs/data/sources/` (replaying the same attempt is a no-op if identical and an error otherwise), then regenerates the derived
+`runs/` (comparison with the previous run of the same BenchmarkDotNet job, flagged only beyond max(5 %, 2 × error); `dry` runs
+are smoke tests and never a baseline), `index.json`, `latest.json` and `trends/`, and validates everything with
+[`scripts/check-site.mjs`](scripts/check-site.mjs).
+Only then does the `commit` job — the only job with `contents: write`, and only on `master` with publishing enabled — re-ingest on
+the branch tip, re-validate and push; the Pages artifact is built from that commit and deployed only if its upload succeeded.
+See [`docs/data/README.md`](docs/data/README.md) for the data format, re-runs and `--prune` compaction.
+
+Results are pushed to `master` with the workflow's `GITHUB_TOKEN`, which works because `master` is not protected. If branch
+protection or a ruleset is enabled later, keep the protection and either add the GitHub Actions app (`github-actions`) to the
+ruleset's bypass list for `docs/data/**` results commits, or push with a dedicated GitHub App installation token
+(e.g. `actions/create-github-app-token`) whose app is allowed to bypass; otherwise the `commit` job fails with
+"Could not push results to master" and nothing is deployed. Do not weaken the protection or give other jobs write access.
+
+Preview the dashboard locally from the repository root with `python -m http.server` (or any static server) and open
+`http://localhost:8000/site/`; on `localhost` only, `?data=<relative path>` points it at another data folder. Validate with
+`node scripts/check-site.mjs` and `node --test scripts/test/`; `node scripts/build-site.mjs --out _site` assembles the
+Pages artifact (it refuses any output directory other than a `_name` folder in the canonical repository root or below the
+canonical temp directory, and any path through a symbolic link or junction).
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
 <!-- GETTING STARTED -->
 ## Getting Started
 
-Welcome to the Curious Benchmarks! This repository is designed to help you explore and understand performance characteristics of various .NET approaches. Follow these steps to get started:
 ### Prerequisites
 
-- Install [.NET SDK](https://dotnet.microsoft.com/en-us/download) (version 9.0 or later)
-- Install [BenchmarkDotNet](https://benchmarkdotnet.org/articles/overview.html) (**Included** in the project)
+Install the [.NET 11.0.100 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). It builds both target frameworks; the .NET 10 SDK is not required. To run the suites on both frameworks, install the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) alongside the .NET 11 runtime included with the SDK. Check `dotnet --list-runtimes` for both `Microsoft.NETCore.App 10.x` and `11.x`. For QueryBuilder, also install the matching ASP.NET Core shared frameworks (`Microsoft.AspNetCore.App 10.x` and `11.x`). BenchmarkDotNet is restored with the solution.
 
+Build suite Dockerfiles from the repository root. They retain the .NET 11 SDK so BenchmarkDotNet can compile its harness and include both shared frameworks for the selected target. Set `--build-arg DOTNET_VERSION=11.0` to target .NET 11 instead of the default .NET 10.
 
 ### Installation
 
-1. **Clone the Repository**
-    ```shell
-   git clone https://github.com/antomys/CuriousBenchmarks.git
-   cd .\src\main
-   ```
+From a terminal:
 
+```shell
+git clone https://github.com/antomys/CuriousBenchmarks.git
+cd CuriousBenchmarks
+dotnet restore Benchmarks.sln
+dotnet build Benchmarks.sln -c Release --no-restore
+```
 
-2. **Build the Solution**
-    ```shell
-   dotnet build
-   ```
+## Usage
 
-3. **Run Benchmarks.** Navigate to a specific benchmark project and run:
-    ```shell
-   dotnet run -c Release
-   ```
+From the repository root, choose a suite and specify the framework with `-f`. For example, smoke-test the same suite on each runtime:
+
+```shell
+dotnet run -c Release -f net10.0 --project src/main/Benchmarks.Enum -- --filter '*' --job dry --exporters json
+dotnet run -c Release -f net11.0 --project src/main/Benchmarks.Enum -- --filter '*' --job dry --exporters json
+```
+
+With no suite arguments, all cases run without prompting (equivalent to `--filter '*'`); Docker images use the same default. When supplying options such as `--job dry`, include `--filter '*'` to select all cases non-interactively. The process exits with a non-zero code if a benchmark report fails or BenchmarkDotNet finds critical validation errors.
+
+The dry job checks that cases execute; use `--job short` for measurements. BenchmarkDotNet prints a summary and writes reports under `BenchmarkDotNet.Artifacts/results/`. Add `--artifacts <directory>` after `--` to keep the two runs separate.
+
+[SortArrayByArray](src/main/Benchmarks.SortArrayByArray/README.MD) stops at 10,000 items by default. Set `BENCH_SORT_LARGE=1` before launching it to include 100,000 items; even a dry case at that size can take more than 35 minutes.
+
+## Known limitations
+
+- Benchmark runs with no summaries (for example, an unmatched filter or invalid arguments) exit non-zero. Informational requests (`--list`, `--info`, `--help`, `--version`) can succeed without running benchmarks.
+- BenchmarkDotNet 0.15.8 recognizes runtimes only through .NET 10. The `net11.0` suites fix the generated process to the out-of-process .NET 11 toolchain and disable parallel benchmark builds. Toolchain selectors (`--inProcess` / `-i`, `--cli`, `--runtimes` / `-r` including NativeAOT, `--coreRun`, `--clrVersion`, `--monoPath`, and `--ilCompilerVersion`) are rejected rather than silently overridden. Remove those options or use a `net10.0` suite build. CLI jobs such as `--job dry` still apply.
+- QueryBuilder now uses `QueryHelpers` and `QueryBuilder` from the `Microsoft.AspNetCore.App` shared framework (ASP.NET Core 10 or 11, matching the TFM), rather than the `Microsoft.AspNetCore.Http.Extensions` 2.3.9 and `Microsoft.AspNetCore.WebUtilities` 9.0.14 packages. Keep that version change in mind when comparing results with older runs.
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-4. Interpret Results 
-   - Benchmark results will be displayed in the console;
-   - Detailed reports are generated in the `BenchmarkDotNet.Artifacts` folder.
-
-5. Explore and Contribute 
-   - Check out different benchmark projects in the repository 
-   - Feel free to add your own benchmarks or improve existing ones 
-   - Submit pull requests for any enhancements or new investigations
-
-
-Happy benchmarking! If you have any questions or suggestions, please open an issue in the repository.
 
 
 <!-- CONTRIBUTING -->
@@ -294,4 +343,4 @@ Project Link: [https://github.com/antomys/CuriousBenchmarks](https://github.com/
 [license-url]: https://github.com/antomys/CuriousBenchmarks/blob/master/LICENSE.txt
 [linkedin-shield]: https://img.shields.io/badge/-LinkedIn-black.svg?style=for-the-badge&logo=linkedin&colorB=555
 [linkedin-url]: https://www.linkedin.com/in/ihor-volokhovych-23875217a/
-[.NET]: https://img.shields.io/badge/-.NET%209.0-blueviolet
+[.NET]: https://img.shields.io/badge/-.NET%2010%20%7C%2011-blueviolet

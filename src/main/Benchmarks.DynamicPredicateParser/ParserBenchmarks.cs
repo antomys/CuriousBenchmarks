@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Dynamic.Core;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
@@ -12,10 +12,23 @@ namespace Benchmarks.DynamicPredicateParser;
 /// <summary>
 ///     Distinct/GroupBy benchmarks.
 /// </summary>
-[MemoryDiagnoser, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
+[Config(typeof(PackageConfig))]
+[CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), MarkdownExporterAttribute.GitHub, CsvMeasurementsExporter, RPlotExporter, ExcludeFromCodeCoverage]
 public class ParserBenchmarks
 {
+    // PredicateParser 1.0.0 on NuGet is built without optimizations. Benchmark the distributed
+    // binary as-is, and relax BDN's dependency check only for this suite in Release builds.
+    public sealed class PackageConfig : ManualConfig
+    {
+        public PackageConfig()
+        {
+#if !DEBUG
+            Options |= ConfigOptions.DisableOptimizationsValidator;
+#endif
+        }
+    }
+
     private const string Predicate = "Id==\"id\"&&Number==123";
 
     private readonly Consumer _consumer = new();
@@ -32,12 +45,19 @@ public class ParserBenchmarks
     ///     Setting private fields.
     /// </summary>
     [GlobalSetup]
-    public void Setup()
+    public void Setup() => SetupCore(seed: null);
+
+    public void SetupWithSeed(int seed) => SetupCore(seed);
+
+    private void SetupCore(int? seed)
     {
-        var faker = new Faker<TestModel>()
+        var generator = new Faker<TestModel>()
             .RuleFor(x => x.Id, faker => faker.Random.String2(10))
-            .RuleFor(x => x.Number, faker => faker.Random.Int())
-            .Generate(GenerationSize - 1);
+            .RuleFor(x => x.Number, faker => faker.Random.Int());
+
+        if (seed is int value) generator.UseSeed(value);
+
+        var faker = generator.Generate(GenerationSize - 1);
         
         faker.Add(new TestModel
         {

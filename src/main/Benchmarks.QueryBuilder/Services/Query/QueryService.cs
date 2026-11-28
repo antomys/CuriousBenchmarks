@@ -1,4 +1,4 @@
-﻿using System.Buffers;
+using System.Buffers;
 using System.Collections.Specialized;
 using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
@@ -15,6 +15,15 @@ public static class QueryService
     private const char Ampersand = '&';
 
     private readonly static StringBuilder StringBuilder = new();
+
+    private static int GetEscapedQueryLength(Dictionary<string, string> query)
+    {
+        var length = 0;
+        foreach (var (key, value) in query)
+            length = checked(length + QueryBuffer.GetPairLength(key, value));
+
+        return length;
+    }
 
     /// <summary>
     ///     Constructs query from dictionary using method 'QueryHelpers.AddQueryString'.
@@ -81,7 +90,6 @@ public static class QueryService
 
     /// <summary>
     ///     Constructs query from <see cref="QueryBuilder" /> using QueryBuilder and it's inside 'ToString()'.
-    ///     Note: No escaping special chars!
     /// </summary>
     /// <param name="url">Input string url.</param>
     /// <param name="queryBuilder"><see cref="QueryCustomBuilder" /> of queries.</param>
@@ -154,16 +162,12 @@ public static class QueryService
 
         var index = 0;
 
-        var globalLength = 0;
-
         foreach (var (key, value) in queryDictionary)
         {
             var escapedKey = System.Uri.EscapeDataString(key);
             var escapedValue = System.Uri.EscapeDataString(value);
 
-            globalLength += escapedKey.Length + escapedValue.Length + 2;
-
-            resultStr += string.Create(escapedKey.Length + escapedValue.Length + 2, (escapedKey, escapedValue, index), (span, tuple) =>
+            resultStr += string.Create(checked(escapedKey.Length + escapedValue.Length + 2), (escapedKey, escapedValue, index), (span, tuple) =>
             {
                 var (k, v, innerIndex) = tuple;
                 var internalIndex = 0;
@@ -181,11 +185,7 @@ public static class QueryService
             index++;
         }
 
-        var endIndex = resultStr.IndexOf('\0');
-
-        return endIndex is -1
-            ? $"{url}{resultStr[..globalLength]}"
-            : $"{url}{resultStr[..(endIndex > globalLength ? endIndex : globalLength)]}";
+        return $"{url}{resultStr}";
     }
 
     /// <summary>
@@ -198,13 +198,13 @@ public static class QueryService
     {
         if (queryDictionary.Count is 0) return url;
 
-        var queryLength = queryDictionary.Sum(x => x.Key.Length + x.Value.Length) * 2;
+        var queryLength = GetEscapedQueryLength(queryDictionary);
 
-        var isStackAlloc = queryLength <= 64;
+        var isStackAlloc = queryLength <= QueryBuffer.StackLimit;
         var currentPosition = 0;
 
         var array = isStackAlloc ? null : ArrayPool<char>.Shared.Rent(queryLength);
-        var resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
+        Span<char> resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
 
         try
         {
@@ -224,11 +224,8 @@ public static class QueryService
                 currentPosition += escapedValue.Length;
             }
 
-            var endIndex = resultSpan.IndexOf('\0');
-
-            return endIndex is -1
-                ? $"{url}{resultSpan}"[..currentPosition]
-                : $"{url}{resultSpan[..(endIndex > currentPosition ? currentPosition : endIndex)]}";
+            // Only the written prefix is initialized; stack and pooled memory need not be zeroed.
+            return $"{url}{resultSpan[..currentPosition]}";
         }
         finally
         {
@@ -244,15 +241,15 @@ public static class QueryService
     /// <returns>Constructed query string</returns>
     public static string QueryStringCreateStack(string url, QueryDictionary queryDictionary)
     {
-        if (queryDictionary.QueryLength is 0) return url;
+        if (queryDictionary.Count is 0) return url;
 
-        var queryLength = queryDictionary.Sum(x => x.Key.Length + x.Value.Length) * 2;
+        var queryLength = GetEscapedQueryLength(queryDictionary);
 
-        var isStackAlloc = queryLength <= 64;
+        var isStackAlloc = queryLength <= QueryBuffer.StackLimit;
         var currentPosition = 0;
 
         var array = isStackAlloc ? null : ArrayPool<char>.Shared.Rent(queryLength);
-        var resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
+        Span<char> resultSpan = isStackAlloc ? stackalloc char[queryLength] : array;
 
         try
         {
@@ -272,11 +269,8 @@ public static class QueryService
                 currentPosition += escapedValue.Length;
             }
 
-            var endIndex = resultSpan.IndexOf('\0');
-
-            return endIndex is -1
-                ? $"{url}{resultSpan[..currentPosition]}"
-                : $"{url}{resultSpan[..(endIndex > currentPosition ? currentPosition : endIndex)]}";
+            // Only the written prefix is initialized; stack and pooled memory need not be zeroed.
+            return $"{url}{resultSpan[..currentPosition]}";
         }
         finally
         {
@@ -294,13 +288,13 @@ public static class QueryService
     {
         if (queryDictionary.Count is 0) return url;
 
-        var globalLength = url.Length + queryDictionary.QueryLength * 2;
+        var globalLength = checked(url.Length + GetEscapedQueryLength(queryDictionary));
 
-        var isStackAlloc = globalLength <= 64;
+        var isStackAlloc = globalLength <= QueryBuffer.StackLimit;
         var currentPosition = 0;
 
         var array = isStackAlloc ? null : ArrayPool<char>.Shared.Rent(globalLength);
-        var resultSpan = isStackAlloc ? stackalloc char[globalLength] : array;
+        Span<char> resultSpan = isStackAlloc ? stackalloc char[globalLength] : array;
 
         try
         {
@@ -324,11 +318,7 @@ public static class QueryService
                 currentPosition += escapedValue.Length;
             }
 
-            var endIndex = resultSpan.IndexOf('\0');
-
-            return endIndex is -1
-                ? resultSpan[..currentPosition].ToString()
-                : resultSpan[..(endIndex > currentPosition ? currentPosition : endIndex)].ToString();
+            return resultSpan[..currentPosition].ToString();
         }
         finally
         {

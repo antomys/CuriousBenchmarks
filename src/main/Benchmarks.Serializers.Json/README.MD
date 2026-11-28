@@ -19,6 +19,8 @@
 
 ## Reasons and Introduction
 
+All libraries serialize identical data for a given collection size. The setup generates one Bogus dataset with seed `20240426` and copies its values to the JsonSrcGen model. Deserialization starts with the same seeded records for both string and UTF-8 payloads.
+
 We need to choose the fastest and most memory-efficient JSON library for both serialization and deserialization scenarios, covering binary (UTF‑8 byte arrays) and text (strings) payloads. Libraries compared include:
 
 * **Source-generated** System.Text.Json and JsonSrcGen
@@ -37,6 +39,19 @@ The main purpose is to compare different JSON serializers:
     - [SourceGen System.Text.Json ](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Text.Json/ref/System.Text.Json.cs)
 - [UTF8Json](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Text.Json/ref/System.Text.Json.cs)
 ```
+
+> **Note: Jil runs from a patched assembly on .NET 9+.** Jil 2.17.0 (unmaintained; 3.0 prereleases are unchanged) cannot
+> deserialize typed payloads on .NET 9 or later: a static initializer calls `typeof(TimeSpan).GetMethod("FromSeconds", ...)`,
+> which became ambiguous when .NET 9 added `TimeSpan.FromSeconds(long)` overloads. The build therefore copies a patched
+> `Jil.dll` into the output in which that dead lookup (the field is never read) is replaced by `null`; 12 IL bytes change,
+> pinned by SHA-256 before and after. Serialization, the deserializer IL Jil generates and the measured code paths are
+> unchanged, and the NuGet package cache is not modified. See
+> [`Jil.Net9Patch.targets`](../Benchmarks.Serializers/Build/Jil.Net9Patch.targets).
+
+### Fairness
+
+* Every library runs against the same seeded dataset (Bogus seed `20240426`); JsonSrcGen's model is filled with copies of the same values.
+* No per-call setup inside measured methods: options, settings, contexts and JsonSrcGen's destination array are static/shared and created once. Only work inherent to a library's API (e.g. UTF-8 to string conversion where it has no byte API, or ServiceStack's scoped `JsConfig.With`) stays in the measured call.
 
 <a name="machine-information"></a>
 

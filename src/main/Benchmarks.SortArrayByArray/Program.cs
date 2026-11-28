@@ -1,4 +1,3 @@
-﻿using BenchmarkDotNet.Running;
-using Benchmarks.SortArrayByArray;
+using Benchmarks;
 
-BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run();
+return BenchmarkCli.Run(typeof(Program).Assembly, args);

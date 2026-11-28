@@ -1,0 +1,100 @@
+name: Benchmark leg (reusable)
+
+# Called by benchmarks.yml once per OS. Runs one matrix of suite x tfm on a single runner
+# type and uploads, per leg, the raw BenchmarkDotNet artifacts plus manifest.json.
+# A leg fails when the build or BenchmarkDotNet fails, or when scripts/verify-bdn.mjs finds no
+# *-report-full-compressed.json or a benchmark case without statistics (BenchmarkDotNet can exit 0
+# when single cases fail). Artifacts are uploaded in every case so the failure is recorded.
+
+on:
+  workflow_call:
+    inputs:
+      runner: { type: string, required: true, description: 'runs-on label, e.g. ubuntu-latest' }
+      os-label: { type: string, required: true, description: 'short OS name stored with results' }
+      suites: { type: string, required: true, description: 'JSON array of project names' }
+      tfms: { type: string, required: true, description: 'JSON array of target frameworks' }
+      job: { type: string, required: false, default: short }
+      max-parallel: { type: number, required: false, default: 4 }
+      timeout-minutes: { type: number, required: false, default: 240 }
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: ${{ inputs.os-label }} · ${{ matrix.tfm }} · ${{ matrix.suite }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        suite: ${{ fromJSON(inputs.suites) }}
+        tfm: ${{ fromJSON(inputs.tfms) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+      ARTIFACTS: ${{ github.workspace }}/bdn-artifacts
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET 10 + 11
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+          global-json-file: global.json
+
+      - name: Build
+        id: build
+        run: dotnet build "src/main/${{ matrix.suite }}" -c Release -f "${{ matrix.tfm }}"
+
+      - name: Run benchmarks (${{ inputs.job }})
+        id: bench
+        continue-on-error: true
+        run: |
+          dotnet run -c Release -f "${{ matrix.tfm }}" --no-build --project "src/main/${{ matrix.suite }}" -- \
+            --filter '*' --job "${{ inputs.job }}" --exporters json --artifacts "$ARTIFACTS"
+
+      - name: Verify BenchmarkDotNet results
+        id: verify
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        run: node scripts/verify-bdn.mjs --artifacts "$ARTIFACTS"
+
+      - name: Write environment manifest
+        if: ${{ always() }}
+        run: |
+          node scripts/env-manifest.mjs --out "$ARTIFACTS/manifest.json" \
+            --suite "${{ matrix.suite }}" --os "${{ inputs.os-label }}" --runner "${{ inputs.runner }}" \
+            --tfm "${{ matrix.tfm }}" --job "${{ inputs.job }}" \
+            --build-status "${{ steps.build.outcome }}" --bench-status "${{ steps.bench.outcome }}" \
+            --verify-status "${{ steps.verify.outcome }}"
+
+      - name: Upload raw results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdn-${{ inputs.os-label }}-${{ matrix.tfm }}-${{ matrix.suite }}
+          path: |
+            ${{ env.ARTIFACTS }}/manifest.json
+            ${{ env.ARTIFACTS }}/results/*-report-full-compressed.json
+            ${{ env.ARTIFACTS }}/results/*-report-github.md
+            ${{ env.ARTIFACTS }}/*.log
+          if-no-files-found: warn
+          # The repository caps artifact retention at 3 days; ingested numbers live on in docs/data.
+          retention-days: 3
+
+      - name: Fail leg if the benchmark run or its verification failed
+        if: ${{ always() && (steps.bench.outcome != 'success' || steps.verify.outcome != 'success') }}
+        env:
+          BENCH: ${{ steps.bench.outcome }}
+          VERIFY: ${{ steps.verify.outcome }}
+        run: |
+          echo "::error::Benchmark leg failed (BenchmarkDotNet: $BENCH, result verification: $VERIFY); artifacts (if any) were uploaded."
+          exit 1

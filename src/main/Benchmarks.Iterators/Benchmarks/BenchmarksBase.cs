@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Engines;
@@ -11,7 +11,7 @@ namespace Benchmarks.Iterators.Benchmarks;
 /// <summary>
 ///     Base class for iterators benchmarks.
 /// </summary>
-[MemoryDiagnoser, AllStatisticsColumn, CategoriesColumn, MarkdownExporterAttribute.GitHub, Orderer(SummaryOrderPolicy.FastestToSlowest),
+[AllStatisticsColumn, CategoriesColumn, MarkdownExporterAttribute.GitHub, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), ExcludeFromCodeCoverage]
 public class BenchmarksBase
 {

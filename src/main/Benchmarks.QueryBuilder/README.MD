@@ -6,6 +6,16 @@ To compare various query-string construction strategies in our `QueryBuilder` li
 ## Overview
 Benchmarks were run with BenchmarkDotNet v0.15.1 on Windows 11 (.NET 9.0.6, X64 RyuJIT AVX2). We measured mean execution time (ns), operations per second (M ops/sec), and bytes allocated per operation for each method, using QueryCount settings of 1, 2, 5, and 10.
 
+## Bug fixes in the .NET 10/11 suite
+
+The span variants now size buffers for the exact UTF-8 percent-encoded output, including separators. They return only the written prefix, without scanning for NUL (input NULs become `%00`). Results from before this PR are not directly comparable for the variants below because their buffer handling changed.
+
+| Variant | Buffer path |
+|---|---|
+| `QueryStringCreate`, `QueryStringCreateStack`, `QueryCustomBuilder` | Stack for queries of up to 64 characters after escaping, otherwise a pooled buffer cleared on return. The benchmark uses the stack at 1, 2, and 5 pairs and the pool at 10. |
+| `LinqQuerySpanVer2` | Same threshold, but the buffer also holds the URL. The benchmark uses the stack at 1 and 2 pairs and the pool at 5 and 10. |
+| `QueryStringCreateConcat` | Escapes each key and value, then uses an exactly sized `string.Create` per pair and concatenates the results. No intermediate stack or pooled query buffer. |
+
 ## Benchmark Results (QueryCount = 1)
 
 | Method                    | Mean (ns) | Ops/sec (M) | Allocated (B) | Ratio vs Dictionary |

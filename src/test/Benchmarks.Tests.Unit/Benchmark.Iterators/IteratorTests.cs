@@ -87,8 +87,7 @@ public sealed class IteratorTests
     /// <returns>List of "TestModel"..</returns>
     private static IEnumerable<TestModel> SetupTestModels(int size)
     {
-        var faker = new Faker<SimpleModel>();
-        Randomizer.Seed = new Random(420);
+        var faker = new Faker<SimpleModel>().UseSeed(420).UseDateTimeReference(new DateTime(2025, 1, 1));
 
         var testInputModels = faker
             .RuleFor(testModel => testModel.TestInd, fakerSetter => fakerSetter.Random.Int())

@@ -1,0 +1,149 @@
+<Project>
+  <!--
+    Jil 2.17.0 on .NET 9+ : deterministic build-time compatibility patch.
+
+    Problem: every typed Jil deserialization fails on .NET 9+ with TypeInitializationException because the
+    static initializer of Jil.Deserialize.InlineDeserializer`1 runs
+        static readonly MethodInfo TimeSpan_FromSeconds = typeof(TimeSpan).GetMethod("FromSeconds", Static | Public);
+    which throws AmbiguousMatchException since .NET 9 added TimeSpan.FromSeconds(long) overloads.
+    Jil is unmaintained; 3.0.0-alpha2 and upstream master contain the same line.
+
+    The field is dead: the store in that static initializer is its only reference in the assembly
+    (ReadSecondsTimeSpan emits newobj TimeSpan(long) instead). The patch replaces the 12 IL bytes
+        ldstr "FromSeconds"; ldc.i4.s 24; call Type::GetMethod(string, BindingFlags)
+    with
+        pop; ldnull; nop x 10
+    so the field becomes null. Nothing else changes: deserializer IL emitted at runtime, serialization and the
+    measured hot path are byte-for-byte the same code. Jil.dll 2.17.0 has no strong-name or Authenticode
+    signature, so no signature is invalidated.
+
+    Safety: runs only for TFMs compatible with net9.0 and only in projects whose resolved runtime assets
+    contain Jil.dll. Fails the build (no fallback) unless the asset is exactly Jil 2.17.0 lib/netstandard2.0
+    with the pinned SHA-256 and the original bytes at the patch offset. The NuGet package cache is only read;
+    the patched copy is written to this project's obj directory and swapped into RuntimeCopyLocalItems,
+    so the build output and deps.json point at the patched copy. Pure managed MSBuild inline task: no
+    runtime detours, works on Windows/Linux/macOS (x64 and arm64).
+
+    Imported from the repository Directory.Build.props, including in BenchmarkDotNet's generated harness.
+    The harness resolves its own runtime assets and otherwise copies the original Jil.dll from NuGet,
+    even when the suite output already contains the patch. Keep the props import enabled for the harness;
+    do not skip the import to remove the repository's default TargetFrameworks. BDN selects its build TFM.
+  -->
+  <PropertyGroup>
+    <JilNet9PatchPackageVersion>2.17.0</JilNet9PatchPackageVersion>
+    <JilNet9PatchPathInPackage>lib/netstandard2.0/Jil.dll</JilNet9PatchPathInPackage>
+    <JilNet9PatchSourceSha256>8D0A0F66C3D6A85D5F44A79174A3C46713E89BBA0EB326FCC16534EF988EE7DF</JilNet9PatchSourceSha256>
+    <JilNet9PatchPatchedSha256>9294ACAB03E5969819CB9E0BDC024FD2DC09BB4FE0EC6C209DAA3B2C8DCE8436</JilNet9PatchPatchedSha256>
+  </PropertyGroup>
+
+  <UsingTask TaskName="PatchJilTimeSpanFromSeconds"
+             TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SourcePath ParameterType="System.String" Required="true" />
+      <DestinationPath ParameterType="System.String" Required="true" />
+      <ExpectedSourceSha256 ParameterType="System.String" Required="true" />
+      <ExpectedPatchedSha256 ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        // File offset of "ldstr \"FromSeconds\"" in InlineDeserializer`1..cctor of Jil 2.17.0 lib/netstandard2.0/Jil.dll.
+        const int Offset = 0x1D62C;
+        byte[] original = { 0x72, 0x09, 0x27, 0x00, 0x70, 0x1F, 0x18, 0x28, 0x72, 0x03, 0x00, 0x0A };
+        byte[] replacement = { 0x26, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+        byte[] data = File.ReadAllBytes(SourcePath);
+        string actual;
+        using (var sha = SHA256.Create()) { actual = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", ""); }
+        if (!string.Equals(actual, ExpectedSourceSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            Log.LogError("Jil .NET 9+ patch: '{0}' has SHA-256 {1}, expected {2}. Refusing to patch an unvalidated binary.", SourcePath, actual, ExpectedSourceSha256);
+            return false;
+        }
+        // Timestamps are not proof that the generated copy still contains the patch.
+        if (File.Exists(DestinationPath))
+        {
+            using (var sha = SHA256.Create())
+            using (var stream = File.OpenRead(DestinationPath))
+            {
+                actual = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "");
+            }
+            if (string.Equals(actual, ExpectedPatchedSha256, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        for (int i = 0; i < original.Length; i++)
+        {
+            if (data[Offset + i] != original[i])
+            {
+                Log.LogError("Jil .NET 9+ patch: unexpected IL byte at 0x{0:X} in '{1}'.", Offset + i, SourcePath);
+                return false;
+            }
+        }
+        Buffer.BlockCopy(replacement, 0, data, Offset, replacement.Length);
+        using (var sha = SHA256.Create()) { actual = BitConverter.ToString(sha.ComputeHash(data)).Replace("-", ""); }
+        if (!string.Equals(actual, ExpectedPatchedSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            Log.LogError("Jil .NET 9+ patch: patched image has SHA-256 {0}, expected {1}.", actual, ExpectedPatchedSha256);
+            return false;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(DestinationPath));
+        string temp = DestinationPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(temp, data);
+            File.Copy(temp, DestinationPath, true);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <Target Name="_ResolveJilNet9PatchInputs"
+          Condition="'$(TargetFramework)' != '' and $([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net9.0'))">
+    <ItemGroup>
+      <_JilNet9PatchSource Remove="@(_JilNet9PatchSource)" />
+      <_JilNet9PatchSource Include="@(RuntimeCopyLocalItems)"
+                           Condition="'%(RuntimeCopyLocalItems.NuGetPackageId)' == 'Jil' and '%(Filename)%(Extension)' == 'Jil.dll'" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_JilNet9PatchSourceVersion>@(_JilNet9PatchSource->'%(NuGetPackageVersion)')</_JilNet9PatchSourceVersion>
+      <_JilNet9PatchSourcePathInPackage>@(_JilNet9PatchSource->'%(PathInPackage)')</_JilNet9PatchSourcePathInPackage>
+      <_JilNet9PatchSourcePathInPackage>$(_JilNet9PatchSourcePathInPackage.Replace('\', '/'))</_JilNet9PatchSourcePathInPackage>
+      <_JilNet9PatchDestination>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'JilNet9Patch', 'Jil.dll'))</_JilNet9PatchDestination>
+    </PropertyGroup>
+    <Error Condition="'@(_JilNet9PatchSource)' != '' and ('$(_JilNet9PatchSourceVersion)' != '$(JilNet9PatchPackageVersion)' or '$(_JilNet9PatchSourcePathInPackage)' != '$(JilNet9PatchPathInPackage)')"
+           Text="Jil .NET 9+ patch is pinned to Jil $(JilNet9PatchPackageVersion) $(JilNet9PatchPathInPackage), but resolved '$(_JilNet9PatchSourceVersion)' '$(_JilNet9PatchSourcePathInPackage)'. Re-validate the patch (src/main/Benchmarks.Serializers/Build/Jil.Net9Patch.targets) for the new binary." />
+  </Target>
+
+  <!-- The condition is evaluated before this target's dependencies run, so _ResolveJilNet9PatchInputs is listed
+       ahead of it in UseJilNet9PatchedAssembly instead of in DependsOnTargets here. -->
+  <Target Name="_WriteJilNet9PatchedAssembly"
+          Condition="'@(_JilNet9PatchSource)' != ''">
+    <PatchJilTimeSpanFromSeconds SourcePath="@(_JilNet9PatchSource->'%(FullPath)')"
+                                 DestinationPath="$(_JilNet9PatchDestination)"
+                                 ExpectedSourceSha256="$(JilNet9PatchSourceSha256)"
+                                 ExpectedPatchedSha256="$(JilNet9PatchPatchedSha256)" />
+    <ItemGroup>
+      <FileWrites Include="$(_JilNet9PatchDestination)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="UseJilNet9PatchedAssembly"
+          AfterTargets="ResolvePackageAssets"
+          DependsOnTargets="_ResolveJilNet9PatchInputs;_WriteJilNet9PatchedAssembly"
+          Condition="'$(TargetFramework)' != '' and $([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net9.0'))">
+    <ItemGroup Condition="'@(_JilNet9PatchSource)' != ''">
+      <_JilNet9PatchedItem Remove="@(_JilNet9PatchedItem)" />
+      <_JilNet9PatchedItem Include="@(_JilNet9PatchSource->'$(_JilNet9PatchDestination)')" />
+      <RuntimeCopyLocalItems Remove="@(_JilNet9PatchSource)" />
+      <RuntimeCopyLocalItems Include="@(_JilNet9PatchedItem)" />
+    </ItemGroup>
+  </Target>
+</Project>

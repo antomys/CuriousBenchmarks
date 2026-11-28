@@ -1,23 +1,14 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFramework>net9</TargetFramework>
-        <ImplicitUsings>enable</ImplicitUsings>
-        <Nullable>enable</Nullable>
         <EnableNETAnalyzers>true</EnableNETAnalyzers>
-        <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
     </PropertyGroup>
-
-    <ItemGroup>
-        <Content Include="..\..\..\.dockerignore">
-            <Link>.dockerignore</Link>
-        </Content>
-    </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\Benchmarks.Serializers\Benchmarks.Serializers.csproj" />
         <ProjectReference Include="..\Benchmarks.Common\Benchmarks.Common.csproj"/>
+        <PackageReference Include="JsonSrcGen" PrivateAssets="all" />
     </ItemGroup>
 
     <ItemGroup>

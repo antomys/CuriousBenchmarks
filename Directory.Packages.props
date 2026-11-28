@@ -1,0 +1,32 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Alexinea.ZeroFormatter" Version="1.6.4" />
+    <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
+    <PackageVersion Include="Bogus" Version="35.6.5" />
+    <PackageVersion Include="CommunityToolkit.HighPerformance" Version="8.4.2" />
+    <PackageVersion Include="coverlet.collector" Version="10.1.1" />
+    <PackageVersion Include="FluentAssertions" Version="8.11.0" />
+    <PackageVersion Include="Google.FlatBuffers" Version="25.2.10" />
+    <PackageVersion Include="Jil" Version="2.17.0" />
+    <PackageVersion Include="JsonSrcGen" Version="1.1.1" />
+    <PackageVersion Include="LinqKit" Version="1.4.2" />
+    <PackageVersion Include="MemoryPack" Version="1.22.0" />
+    <PackageVersion Include="MessagePack" Version="3.1.12" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="MlkPwgen" Version="0.3.0" />
+    <PackageVersion Include="msgpack.light" Version="2.0.1" />
+    <PackageVersion Include="NetJSON" Version="1.4.7" />
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
+    <PackageVersion Include="PredicateParser" Version="1.0.0" />
+    <PackageVersion Include="protobuf-net" Version="3.4.51" />
+    <PackageVersion Include="ServiceStack.Text" Version="10.5.0" />
+    <PackageVersion Include="SpanJson" Version="4.2.1" />
+    <PackageVersion Include="System.Linq.Dynamic.Core" Version="1.8.0" />
+    <PackageVersion Include="Utf8Json" Version="1.3.7" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageVersion Include="xunit.v3" Version="4.0.3" />
+  </ItemGroup>
+</Project>

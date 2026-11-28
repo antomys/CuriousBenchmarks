@@ -6,7 +6,7 @@ using Bogus;
 
 namespace Benchmarks.Flattening;
 
-[MemoryDiagnoser, MarkdownExporter, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
+[MarkdownExporter, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), ExcludeFromCodeCoverage]
 public class FlatBenchmarks
 {
@@ -19,9 +19,13 @@ public class FlatBenchmarks
     ///     Global setup of private fields.
     /// </summary>
     [GlobalSetup]
-    public void Setup()
+    public void Setup() => SetupCore(seed: null);
+
+    public void SetupWithSeed(int seed) => SetupCore(seed);
+
+    private void SetupCore(int? seed)
     {
-        _model = new Faker<UnflatModel>()
+        var generator = new Faker<UnflatModel>()
             .RuleFor(x => x.InternalModel, y => new InternalModel
             {
                 Address = y.Address.FullAddress(),
@@ -31,8 +35,11 @@ public class FlatBenchmarks
             .RuleFor(x => x.IsEmailConfirmed, y => y.Random.Bool())
             .RuleFor(x => x.Email, y => y.Person.Email)
             .RuleFor(x => x.Phone, y => y.Phone.PhoneNumber())
-            .RuleFor(x => x.IsPhoneConfirmed, y => y.Random.Bool())
-            .Generate(1)
+            .RuleFor(x => x.IsPhoneConfirmed, y => y.Random.Bool());
+
+        if (seed is int value) generator.UseSeed(value);
+
+        _model = generator.Generate(1)
             .First();
     }
 
@@ -92,10 +99,20 @@ public class FlatBenchmarks
             if (value is null)
                 continue;
 
-            var key = prop.Name;
-
             if (value is string || value is bool || value is DateTime || value.GetType().IsPrimitive)
             {
+                // Match the output keys of the direct model rather than exposing CLR names.
+                var key = prop.Name switch
+                {
+                    nameof(UnflatModel.Email) => "email",
+                    nameof(UnflatModel.IsEmailConfirmed) => "isEmailTrusted",
+                    nameof(UnflatModel.IsPhoneConfirmed) => "isPhoneTrusted",
+                    nameof(UnflatModel.Phone) => "phone",
+                    nameof(InternalModel.Address) => "address",
+                    nameof(InternalModel.City) => "city",
+                    nameof(InternalModel.Country) => "country",
+                    _ => prop.Name
+                };
                 flatModel.TryAdd(key, value.ToString());
                 continue;
             }

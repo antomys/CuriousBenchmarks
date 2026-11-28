@@ -1,11 +1,3 @@
-﻿using BenchmarkDotNet.Running;
+using Benchmarks;
 
-namespace Benchmarks.Flattening;
-
-internal static class Program
-{
-    public static void Main(string[] args)
-    {
-        BenchmarkRunner.Run(typeof(Program).Assembly);
-    }
-}
+return BenchmarkCli.Run(typeof(Program).Assembly, args);

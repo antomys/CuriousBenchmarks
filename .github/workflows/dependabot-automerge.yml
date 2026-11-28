@@ -1,0 +1,244 @@
+name: Dependabot auto-merge
+
+# Squash-merges Dependabot patch/minor updates after CI passed on the PR's exact head commit, then
+# benchmarks the merged result.
+#
+# Why workflow_run and not pull_request + "gh pr merge --auto": master has no required status checks
+# and the repository does not allow auto-merge, so --auto would either fail or merge immediately
+# without waiting for CI. Instead this workflow runs ONLY after the CI workflow (.github/workflows/ci.yml,
+# verified by name, path and workflow id) completed for a pull request, and merges only when, re-checked
+# through the API at that moment:
+#   * the triggering run is a successful pull_request run of ci.yml in this repository, by dependabot[bot],
+#     it is still on that attempt (no re-run started since), and it is the LATEST CI run for the head SHA;
+#   * that run's jobs (latest attempt) are exactly the six expected matrix jobs
+#     test ({ubuntu,macos,windows}-latest, {net10.0,net11.0}) and every one completed with "success"
+#     (skipped, cancelled or missing jobs => no merge; a new CI job must be added to EXPECTED_JOBS below);
+#   * exactly one open, non-draft PR into master has that head SHA; it is authored by dependabot[bot],
+#     comes from a branch of this repository and contains exactly ONE commit (Dependabot's standard), which
+#     is that head SHA, authored by dependabot[bot] with a verified signature;
+#   * that commit's structured Dependabot metadata (the YAML block "---" / "updated-dependencies:" ... "...")
+#     parses to at least one dependency entry, and EVERY entry has a dependency-name and an update-type of
+#     exactly version-update:semver-patch or version-update:semver-minor (grouped updates included: one entry
+#     without an allowed update-type blocks the whole PR; missing, empty, duplicated or unparsable metadata
+#     => no merge; majors are left for review);
+#   * every other check run and commit status on the SHA (other workflows, external services such as
+#     codecov/project) is complete and successful (check runs: success/skipped/neutral; statuses: success).
+#     Pending ones are awaited for up to 12 minutes; anything failed or still pending => no merge;
+#   * the merge itself is pinned to that SHA (REST "sha" parameter, the equivalent of
+#     "gh pr merge --match-head-commit"), so a push after the checks ran makes GitHub reject it.
+# The changed-file list (used only to decide whether to benchmark) is fetched completely and checked against
+# the PR's changed_files count; if it cannot be retrieved or looks incomplete, the merged update is
+# benchmarked anyway.
+#
+# A merge made with GITHUB_TOKEN does not trigger "push" workflows, so the merged dependency update would
+# never be benchmarked. The separate "benchmark" job therefore dispatches benchmarks.yml on master with its
+# default inputs (workflow_dispatch is the documented exception: it does create a run when sent with
+# GITHUB_TOKEN), unless the PR only touched paths that benchmarks.yml ignores on push. That job is the only
+# one with actions: write. No loop: benchmarks.yml pushes its results with GITHUB_TOKEN (no workflows
+# triggered) and this workflow only reacts to CI runs of pull_request events.
+#
+# Why this is safe although workflow_run has write permissions: workflow_run always runs the workflow
+# file from the default branch in the base repository context, never the PR's version. These jobs do
+# not check out, build or execute any code from the PR; they only read metadata through the API and
+# call the merge and dispatch endpoints. Event fields controlled by the PR (branch names, titles) are
+# not used in scripts; only the head SHA and numeric run/workflow ids are used, after validation.
+# Dependabot-triggered events get a read-only token by default, but the explicit job permissions below
+# apply either way.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-automerge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: >-
+      github.repository == 'antomys/CuriousBenchmarks' &&
+      github.event.workflow_run.name == 'CI' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
+    permissions:
+      contents: write # merge the pull request (PUT /pulls/{n}/merge)
+      pull-requests: read # find the PR, its commits and changed files
+      actions: read # verify the CI workflow, its runs and jobs
+      checks: read # read all check runs of the head commit
+      statuses: read # read commit statuses of the head commit
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+      benchmark: ${{ steps.merge.outputs.benchmark }}
+    steps:
+      - name: Verify and merge
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::unexpected head SHA"; exit 1; }
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$RUN_ATTEMPT" =~ ^[0-9]+$ && "$WORKFLOW_ID" =~ ^[0-9]+$ ]] || { echo "::error::unexpected run metadata"; exit 1; }
+          skip() { echo "::notice::Not merging: $1"; exit 0; }
+          EXPECTED_JOBS=(
+            'test (ubuntu-latest, net10.0)' 'test (ubuntu-latest, net11.0)'
+            'test (macos-latest, net10.0)' 'test (macos-latest, net11.0)'
+            'test (windows-latest, net10.0)' 'test (windows-latest, net11.0)'
+          )
+
+          # 1. The triggering run is this repository's ci.yml, still on this attempt and successful.
+          ci_id=$(gh api "repos/$REPO/actions/workflows/ci.yml" --jq '.id')
+          [ "$ci_id" = "$WORKFLOW_ID" ] || skip "workflow $WORKFLOW_ID is not ci.yml ($ci_id)"
+          IFS=$'\t' read -r r_wf r_path r_event r_status r_concl r_sha r_attempt r_repo < <(gh api "repos/$REPO/actions/runs/$RUN_ID" \
+            --jq '[.workflow_id, .path, .event, .status, (.conclusion // "-"), .head_sha, .run_attempt, (.head_repository.full_name // "-")] | @tsv')
+          [ "$r_wf" = "$WORKFLOW_ID" ] && [ "$r_path" = .github/workflows/ci.yml ] && [ "$r_event" = pull_request ] && [ "$r_sha" = "$HEAD_SHA" ] && [ "$r_repo" = "$REPO" ] \
+            || skip "run $RUN_ID is not a pull_request run of ci.yml for $HEAD_SHA in $REPO"
+          [ "$r_attempt" = "$RUN_ATTEMPT" ] && [ "$r_status" = completed ] && [ "$r_concl" = success ] \
+            || skip "run $RUN_ID is now attempt $r_attempt ($r_status/$r_concl)"
+
+          # 2. It is the latest CI run for this SHA (a newer run, e.g. still in progress, defers the merge to it).
+          latest=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs?head_sha=$HEAD_SHA&per_page=100" --jq '[.workflow_runs[].id] | max // 0')
+          [ "$latest" = "$RUN_ID" ] || skip "run $RUN_ID is not the latest CI run for $HEAD_SHA (latest: $latest)"
+
+          # 3. Exactly the six expected matrix jobs ran (latest attempt) and all of them succeeded.
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | [.name, .status, (.conclusion // "-")] | @tsv' | LC_ALL=C sort)
+          expected=$(printf '%s\tcompleted\tsuccess\n' "${EXPECTED_JOBS[@]}" | LC_ALL=C sort)
+          echo "$jobs"
+          [ "$jobs" = "$expected" ] || skip "CI jobs are not exactly the six expected matrix jobs, all successful"
+
+          # 4. Exactly one open Dependabot PR into master whose head is this SHA, with exactly one commit.
+          prs=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" --jq \
+            "[.[] | select(.state == \"open\" and .head.sha == \"$HEAD_SHA\" and .base.ref == \"master\" and .user.login == \"dependabot[bot]\" and .head.repo.full_name == \"$REPO\" and (.draft | not)) | .number]")
+          [ "$(jq 'length' <<<"$prs")" = 1 ] || skip "no unique open Dependabot PR into master with head $HEAD_SHA ($prs)"
+          pr=$(jq '.[0]' <<<"$prs")
+          echo "PR #$pr, head $HEAD_SHA"
+          read -r pr_head pr_commits < <(gh api "repos/$REPO/pulls/$pr" --jq '"\(.head.sha) \(.commits)"')
+          [ "$pr_head" = "$HEAD_SHA" ] || skip "PR head moved to $pr_head"
+          [ "$pr_commits" = 1 ] || skip "PR has $pr_commits commits (Dependabot PRs have exactly one)"
+          commit=$(gh api "repos/$REPO/pulls/$pr/commits" --jq '.[] | [.sha, (.author.login // "-"), (.commit.verification.verified | tostring)] | @tsv')
+          [ "$commit" = "$HEAD_SHA"$'\tdependabot[bot]\ttrue' ] || skip "the PR commit is not the head SHA authored and verified as dependabot[bot]"
+
+          # 5. Structured Dependabot metadata of that (only) commit: the YAML block
+          #      ---
+          #      updated-dependencies:
+          #      - dependency-name: X
+          #        dependency-type: direct:production
+          #        update-type: version-update:semver-minor
+          #      ...
+          #    EVERY entry must name its dependency and carry update-type semver-patch or semver-minor; zero
+          #    entries, an entry without (or with another) update-type, or any line the parser does not
+          #    understand => no merge. The parser prints one "name<TAB>update-type" line per entry.
+          message=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.commit.message')
+          parser=$(cat <<'JS'
+          const text = require("fs").readFileSync(0, "utf8").replace(/\r\n?/g, "\n");
+          const lines = text.split("\n");
+          const fail = m => { process.stderr.write(m + "\n"); process.exit(1); };
+          const starts = [];
+          lines.forEach((l, i) => { if (l.trim() === "updated-dependencies:" && i > 0 && lines[i - 1].trim() === "---") starts.push(i); });
+          if (starts.length !== 1) fail("expected exactly one '---' / 'updated-dependencies:' metadata block, found " + starts.length);
+          const unq = v => { v = v.trim(); return /^(['"]).*\1$/.test(v) ? v.slice(1, -1) : v; };
+          const entries = [];
+          let cur = null, end = false, itemIndent = null;
+          for (let i = starts[0] + 1; i < lines.length; i++) {
+            const l = lines[i];
+            if (l.trim() === "...") { end = true; break; }
+            if (!l.trim()) continue;
+            let m = /^(\s*)-\s+([A-Za-z][\w-]*):(?:\s+(.*))?$/.exec(l);
+            if (m) {
+              if (itemIndent === null) itemIndent = m[1].length;
+              if (m[1].length !== itemIndent) fail("unexpected list indentation: " + l);
+              cur = {}; entries.push(cur);
+            } else {
+              m = /^(\s+)([A-Za-z][\w-]*):(?:\s+(.*))?$/.exec(l);
+              if (!m || !cur || m[1].length <= itemIndent) fail("unexpected line in the metadata block: " + l);
+            }
+            const key = m[2], val = unq(m[3] || "");
+            if (Object.prototype.hasOwnProperty.call(cur, key)) fail("duplicate key " + key + " in one entry");
+            cur[key] = val;
+          }
+          if (!end) fail("the metadata block is not terminated with '...'");
+          if (!entries.length) fail("the metadata block lists no dependency");
+          const allowed = ["version-update:semver-patch", "version-update:semver-minor"];
+          for (const e of entries) {
+            if (!e["dependency-name"]) fail("an entry has no dependency-name");
+            if (!allowed.includes(e["update-type"])) fail("update-type " + JSON.stringify(e["update-type"] ?? null) + " of " + e["dependency-name"] + " requires a manual review");
+          }
+          process.stdout.write(entries.map(e => e["dependency-name"] + "\t" + e["update-type"] + "\n").join(""));
+          JS
+          )
+          if ! updates=$(node -e "$parser" <<<"$message" 2>parse-error.txt); then
+            skip "Dependabot metadata: $(head -c 500 parse-error.txt)"
+          fi
+          echo "Updated dependencies (all patch/minor):"; echo "$updates"
+
+          # 6. Every other check run and commit status on the SHA is green; pending ones are awaited (bounded).
+          deadline=$((SECONDS + 720))
+          while :; do
+            checks=$(gh api --paginate "repos/$REPO/commits/$HEAD_SHA/check-runs?filter=latest&per_page=100" --jq '.check_runs[] | [.name, (.app.slug // "-"), .status, (.conclusion // "-")] | @tsv')
+            statuses=$(gh api "repos/$REPO/commits/$HEAD_SHA/status?per_page=100" --jq '.statuses[] | [.context, .state] | @tsv')
+            bad=$(awk -F'\t' 'NF && $3 == "completed" && $4 != "success" && $4 != "skipped" && $4 != "neutral"' <<<"$checks"; awk -F'\t' 'NF && ($2 == "failure" || $2 == "error")' <<<"$statuses")
+            [ -z "$bad" ] || skip "failed checks/statuses: $(tr '\n' ';' <<<"$bad")"
+            pending=$(awk -F'\t' 'NF && $3 != "completed"' <<<"$checks"; awk -F'\t' 'NF && $2 != "success" && $2 != "failure" && $2 != "error"' <<<"$statuses")
+            [ -n "$pending" ] || break
+            [ "$SECONDS" -lt "$deadline" ] || skip "checks/statuses still pending: $(tr '\n' ';' <<<"$pending")"
+            echo "Waiting for: $(tr '\n' ';' <<<"$pending")"
+            sleep 30
+          done
+          echo "Check runs:"; echo "$checks"
+          echo "Commit statuses:"; echo "${statuses:-(none)}"
+          if grep -q $'^codecov/project\t' <<<"$statuses"; then
+            grep -q $'^codecov/project\tsuccess$' <<<"$statuses" || skip "codecov/project is not successful"
+          fi
+
+          # 7. Does the update affect the benchmarks? Same paths benchmarks.yml ignores on push. The complete,
+          #    paginated file list is required (and must match the PR's changed_files count); any failure or
+          #    doubt => benchmark anyway.
+          benchmark=true
+          if files=$(gh api --paginate "repos/$REPO/pulls/$pr/files?per_page=100" --jq '.[].filename') \
+             && changed=$(gh api "repos/$REPO/pulls/$pr" --jq '.changed_files') \
+             && [[ "$changed" =~ ^[1-9][0-9]*$ ]] && [ -n "$files" ] && [ "$(grep -c '' <<<"$files")" = "$changed" ]; then
+            benchmark=false
+            while IFS= read -r f; do
+              case "$f" in
+                docs/*|site/*|assets/*|*.md|*.MD|.github/dependabot.yml|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/dependabot-automerge.yml) ;;
+                *) benchmark=true ;;
+              esac
+            done <<<"$files"
+            echo "Changed files ($changed), benchmark=$benchmark:"; echo "$files"
+          else
+            echo "::warning::Could not retrieve the complete list of changed files; the merged update will be benchmarked."
+          fi
+
+          # 8. Squash-merge pinned to the verified head SHA (GitHub rejects it if the head moved).
+          gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=squash -f sha="$HEAD_SHA" --jq '.message'
+          { echo "merged=true"; echo "benchmark=$benchmark"; } >> "$GITHUB_OUTPUT"
+
+  benchmark:
+    name: benchmark the merged update
+    needs: merge
+    if: ${{ needs.merge.outputs.merged == 'true' && needs.merge.outputs.benchmark == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # dispatch benchmarks.yml (nothing else)
+    steps:
+      - name: Dispatch the Benchmarks workflow on master (default inputs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The squash merge used GITHUB_TOKEN, so no push event ran benchmarks.yml for it.
+          gh api -X POST "repos/$REPO/actions/workflows/benchmarks.yml/dispatches" -f ref=master
+          echo "Dispatched benchmarks.yml on master."

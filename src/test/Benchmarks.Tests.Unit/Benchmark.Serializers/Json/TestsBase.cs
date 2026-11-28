@@ -1,4 +1,6 @@
-﻿using System.Text;
+using System.Text;
+using System.Text.Json;
+using FluentAssertions;
 using Benchmarks.Tests.Unit.Benchmark.Serializers.Models;
 using Bogus;
 
@@ -11,13 +13,13 @@ public static class TestsBase
 {
     private const int InternalCount = 10;
 
-    private readonly static Faker<TestModel> TestModelFaker = new();
-
-    private readonly static TestModel[] TestModels = TestModelFaker
+    private static readonly TestModel[] TestModels = new Faker<TestModel>()
+        .UseSeed(420)
         .RuleFor(testModel => testModel.TestByte, fakerSetter => fakerSetter.Random.Byte())
         .RuleFor(testModel => testModel.TestChar, fakerSetter => fakerSetter.Random.Char('a', 'z'))
-        .RuleFor(testModel => testModel.TestDouble, fakerSetter => double.Parse(fakerSetter.Random.Double().ToString("N4")))
-        .RuleFor(testModel => testModel.TestFloat, fakerSetter => fakerSetter.Random.Float())
+        // Dyadic fractions are exact in binary; allow JSON writers to choose their own numeric spelling.
+        .RuleFor(testModel => testModel.TestDouble, fakerSetter => fakerSetter.Random.Int(-1023, 1023) / 1024d)
+        .RuleFor(testModel => testModel.TestFloat, fakerSetter => fakerSetter.Random.Int(-127, 127) / 128f)
         .RuleFor(testModel => testModel.TestInt, fakerSetter => fakerSetter.Random.Int())
         .RuleFor(testModel => testModel.TestLong, fakerSetter => fakerSetter.Random.Long())
         .RuleFor(testModel => testModel.TestShort, fakerSetter => fakerSetter.Random.Short())
@@ -56,6 +58,13 @@ public static class TestsBase
     {
         return TestModels;
     }
+
+    // Use an independent JSON reader so matching bugs in a writer and its own reader cannot cancel out.
+    internal static void AssertSerializedModels(string json) =>
+        JsonSerializer.Deserialize<TestModel[]>(json).Should().BeEquivalentTo(TestModels, options => options.WithStrictOrdering());
+
+    internal static void AssertSerializedModels(ReadOnlySpan<byte> json) =>
+        JsonSerializer.Deserialize<TestModel[]>(json).Should().BeEquivalentTo(TestModels, options => options.WithStrictOrdering());
 
     private static string BuildString(Span<TestModel> testModels)
     {

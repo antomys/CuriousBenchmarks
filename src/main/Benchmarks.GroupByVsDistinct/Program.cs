@@ -1,3 +1,3 @@
-﻿using BenchmarkDotNet.Running;
+using Benchmarks;
 
-BenchmarkRunner.Run(typeof(Program).Assembly);
+return BenchmarkCli.Run(typeof(Program).Assembly, args);
