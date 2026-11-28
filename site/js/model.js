@@ -299,12 +299,78 @@
     return p > thr ? 'R' : p < -thr ? 'I' : 'U';
   }
 
+  /** Geometric mean of the POSITIVE values only (zero and negative values do not fit a geometric mean). */
   function geomean(values) {
     var xs = values.filter(function (v) { return isNum(v) && v > 0; });
     if (!xs.length) return null;
     var s = 0;
     xs.forEach(function (v) { s += Math.log(v); });
     return Math.exp(s / xs.length);
+  }
+
+  /**
+   * Summarises [value, reference] pairs (e.g. [.NET 11, .NET 10]) for a "typical ratio".
+   * The geometric mean covers positive pairs only (both values > 0); zero transitions are counted apart
+   * instead of being dropped silently: eliminated (reference > 0, value 0 - e.g. an allocation removed),
+   * introduced (reference 0, value > 0 - e.g. a new allocation) and zeroBoth (0 on both sides).
+   */
+  function ratioSummary(pairs) {
+    var s = { compared: 0, positive: 0, geomean: null, eliminated: 0, introduced: 0, zeroBoth: 0 };
+    var logs = 0;
+    (pairs || []).forEach(function (p) {
+      var v = p && p[0], r = p && p[1];
+      if (!isNum(v) || !isNum(r) || v < 0 || r < 0) return;
+      s.compared++;
+      if (v > 0 && r > 0) { s.positive++; logs += Math.log(v / r); }
+      else if (r > 0) s.eliminated++;
+      else if (v > 0) s.introduced++;
+      else s.zeroBoth++;
+    });
+    if (s.positive) s.geomean = Math.exp(logs / s.positive);
+    return s;
+  }
+
+  /** Words for a ratio below / above / around 1 (memory wording for allocation metrics). */
+  function ratioWords(metric) {
+    return metric === 'alloc' ? { better: 'less memory', worse: 'more memory', same: 'similar memory' } : { better: 'faster', worse: 'slower', same: 'similar' };
+  }
+
+  /** 'good' | 'bad' | 'neutral' for a ratio (lower is better); 0 (eliminated) is good. */
+  function ratioTone(r) {
+    if (!isNum(r) || r < 0) return null;
+    return r < 0.95 ? 'good' : r > 1.05 ? 'bad' : 'neutral';
+  }
+
+  /** A single ratio: 0 -> "0 (eliminated)", otherwise "1.23×"; undefined -> "n/a". */
+  function fmtRatio(r) {
+    if (!isNum(r) || r < 0) return 'n/a';
+    if (r === 0) return '0 (eliminated)';
+    return r.toFixed(2) + '×';
+  }
+
+  /** Short notes about the zero transitions of a ratioSummary (memory wording for allocations). */
+  function ratioNotes(s, metric) {
+    var notes = [];
+    if (!s) return notes;
+    if (metric === 'alloc') {
+      if (s.eliminated) notes.push('eliminated allocations: ' + s.eliminated);
+      if (s.introduced) notes.push('new allocations: ' + s.introduced);
+      if (s.zeroBoth) notes.push('allocation-free on both: ' + s.zeroBoth);
+    } else {
+      if (s.eliminated) notes.push('zero on the new side: ' + s.eliminated);
+      if (s.introduced) notes.push('zero on the reference side: ' + s.introduced);
+      if (s.zeroBoth) notes.push('zero on both: ' + s.zeroBoth);
+    }
+    return notes;
+  }
+
+  /** Relative change cur vs prev as text; for allocations 0 -> >0 is "new allocation" and >0 -> 0 "eliminated". */
+  function fmtChangePct(cur, prev, metric) {
+    if (!isNum(cur) || !isNum(prev)) return 'n/a';
+    if (metric === 'alloc' && prev === 0) return cur > 0 ? 'new allocation' : fmtPct(0);
+    var p = deltaPct(cur, prev);
+    if (p === null) return 'n/a';
+    return fmtPct(p) + (metric === 'alloc' && cur === 0 && prev > 0 ? ' (eliminated)' : '');
   }
 
   function countVerdicts(rows, field) {
@@ -446,6 +512,7 @@
     fmtTime: fmtTime, fmtBytes: fmtBytes, fmtPct: fmtPct, fmtSignedTime: fmtSignedTime, fmtSignedBytes: fmtSignedBytes,
     fmtDate: fmtDate, fmtDay: fmtDay, fmtMetric: fmtMetric, metricValue: metricValue,
     deltaPct: deltaPct, thresholdPct: thresholdPct, classify: classify, geomean: geomean, countVerdicts: countVerdicts,
+    ratioSummary: ratioSummary, ratioWords: ratioWords, ratioTone: ratioTone, fmtRatio: fmtRatio, ratioNotes: ratioNotes, fmtChangePct: fmtChangePct,
     legMatrix: legMatrix, pairAcross: pairAcross, axisValues: axisValues, barData: barData, trendData: trendData
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

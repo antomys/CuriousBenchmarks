@@ -16,13 +16,19 @@ name: Dependabot auto-merge
 #   * exactly one open, non-draft PR into master has that head SHA; it is authored by dependabot[bot],
 #     comes from a branch of this repository and contains exactly ONE commit (Dependabot's standard), which
 #     is that head SHA, authored by dependabot[bot] with a verified signature;
-#   * every update-type in that commit's Dependabot metadata is exactly semver-patch or semver-minor
-#     (missing or unknown metadata => no merge; majors are left for review);
+#   * that commit's structured Dependabot metadata (the YAML block "---" / "updated-dependencies:" ... "...")
+#     parses to at least one dependency entry, and EVERY entry has a dependency-name and an update-type of
+#     exactly version-update:semver-patch or version-update:semver-minor (grouped updates included: one entry
+#     without an allowed update-type blocks the whole PR; missing, empty, duplicated or unparsable metadata
+#     => no merge; majors are left for review);
 #   * every other check run and commit status on the SHA (other workflows, external services such as
 #     codecov/project) is complete and successful (check runs: success/skipped/neutral; statuses: success).
 #     Pending ones are awaited for up to 12 minutes; anything failed or still pending => no merge;
 #   * the merge itself is pinned to that SHA (REST "sha" parameter, the equivalent of
 #     "gh pr merge --match-head-commit"), so a push after the checks ran makes GitHub reject it.
+# The changed-file list (used only to decide whether to benchmark) is fetched completely and checked against
+# the PR's changed_files count; if it cannot be retrieved or looks incomplete, the merged update is
+# benchmarked anyway.
 #
 # A merge made with GITHUB_TOKEN does not trigger "push" workflows, so the merged dependency update would
 # never be benchmarked. The separate "benchmark" job therefore dispatches benchmarks.yml on master with its
@@ -123,16 +129,58 @@ jobs:
           commit=$(gh api "repos/$REPO/pulls/$pr/commits" --jq '.[] | [.sha, (.author.login // "-"), (.commit.verification.verified | tostring)] | @tsv')
           [ "$commit" = "$HEAD_SHA"$'\tdependabot[bot]\ttrue' ] || skip "the PR commit is not the head SHA authored and verified as dependabot[bot]"
 
-          # 5. Update types from that (only) commit's Dependabot metadata: all exactly semver-patch or semver-minor.
-          types=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.commit.message' | sed -n 's/^[[:space:]]*update-type:[[:space:]]*//p' | tr -d '\r')
-          [ -n "$types" ] || skip "no update-type in the Dependabot commit metadata"
-          while IFS= read -r t; do
-            case "$t" in
-              version-update:semver-patch|version-update:semver-minor) ;;
-              *) skip "update-type '$t' requires a manual review" ;;
-            esac
-          done <<<"$types"
-          echo "Update types: $(tr '\n' ' ' <<<"$types")"
+          # 5. Structured Dependabot metadata of that (only) commit: the YAML block
+          #      ---
+          #      updated-dependencies:
+          #      - dependency-name: X
+          #        dependency-type: direct:production
+          #        update-type: version-update:semver-minor
+          #      ...
+          #    EVERY entry must name its dependency and carry update-type semver-patch or semver-minor; zero
+          #    entries, an entry without (or with another) update-type, or any line the parser does not
+          #    understand => no merge. The parser prints one "name<TAB>update-type" line per entry.
+          message=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.commit.message')
+          parser=$(cat <<'JS'
+          const text = require("fs").readFileSync(0, "utf8").replace(/\r\n?/g, "\n");
+          const lines = text.split("\n");
+          const fail = m => { process.stderr.write(m + "\n"); process.exit(1); };
+          const starts = [];
+          lines.forEach((l, i) => { if (l.trim() === "updated-dependencies:" && i > 0 && lines[i - 1].trim() === "---") starts.push(i); });
+          if (starts.length !== 1) fail("expected exactly one '---' / 'updated-dependencies:' metadata block, found " + starts.length);
+          const unq = v => { v = v.trim(); return /^(['"]).*\1$/.test(v) ? v.slice(1, -1) : v; };
+          const entries = [];
+          let cur = null, end = false, itemIndent = null;
+          for (let i = starts[0] + 1; i < lines.length; i++) {
+            const l = lines[i];
+            if (l.trim() === "...") { end = true; break; }
+            if (!l.trim()) continue;
+            let m = /^(\s*)-\s+([A-Za-z][\w-]*):(?:\s+(.*))?$/.exec(l);
+            if (m) {
+              if (itemIndent === null) itemIndent = m[1].length;
+              if (m[1].length !== itemIndent) fail("unexpected list indentation: " + l);
+              cur = {}; entries.push(cur);
+            } else {
+              m = /^(\s+)([A-Za-z][\w-]*):(?:\s+(.*))?$/.exec(l);
+              if (!m || !cur || m[1].length <= itemIndent) fail("unexpected line in the metadata block: " + l);
+            }
+            const key = m[2], val = unq(m[3] || "");
+            if (Object.prototype.hasOwnProperty.call(cur, key)) fail("duplicate key " + key + " in one entry");
+            cur[key] = val;
+          }
+          if (!end) fail("the metadata block is not terminated with '...'");
+          if (!entries.length) fail("the metadata block lists no dependency");
+          const allowed = ["version-update:semver-patch", "version-update:semver-minor"];
+          for (const e of entries) {
+            if (!e["dependency-name"]) fail("an entry has no dependency-name");
+            if (!allowed.includes(e["update-type"])) fail("update-type " + JSON.stringify(e["update-type"] ?? null) + " of " + e["dependency-name"] + " requires a manual review");
+          }
+          process.stdout.write(entries.map(e => e["dependency-name"] + "\t" + e["update-type"] + "\n").join(""));
+          JS
+          )
+          if ! updates=$(node -e "$parser" <<<"$message" 2>parse-error.txt); then
+            skip "Dependabot metadata: $(head -c 500 parse-error.txt)"
+          fi
+          echo "Updated dependencies (all patch/minor):"; echo "$updates"
 
           # 6. Every other check run and commit status on the SHA is green; pending ones are awaited (bounded).
           deadline=$((SECONDS + 720))
@@ -153,14 +201,24 @@ jobs:
             grep -q $'^codecov/project\tsuccess$' <<<"$statuses" || skip "codecov/project is not successful"
           fi
 
-          # 7. Does the update affect the benchmarks? Same paths benchmarks.yml ignores on push.
-          benchmark=false
-          while IFS= read -r f; do
-            case "$f" in
-              docs/*|site/*|assets/*|*.md|*.MD|.github/dependabot.yml|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/dependabot-automerge.yml) ;;
-              *) benchmark=true ;;
-            esac
-          done < <(gh api --paginate "repos/$REPO/pulls/$pr/files?per_page=100" --jq '.[].filename')
+          # 7. Does the update affect the benchmarks? Same paths benchmarks.yml ignores on push. The complete,
+          #    paginated file list is required (and must match the PR's changed_files count); any failure or
+          #    doubt => benchmark anyway.
+          benchmark=true
+          if files=$(gh api --paginate "repos/$REPO/pulls/$pr/files?per_page=100" --jq '.[].filename') \
+             && changed=$(gh api "repos/$REPO/pulls/$pr" --jq '.changed_files') \
+             && [[ "$changed" =~ ^[1-9][0-9]*$ ]] && [ -n "$files" ] && [ "$(grep -c '' <<<"$files")" = "$changed" ]; then
+            benchmark=false
+            while IFS= read -r f; do
+              case "$f" in
+                docs/*|site/*|assets/*|*.md|*.MD|.github/dependabot.yml|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/dependabot-automerge.yml) ;;
+                *) benchmark=true ;;
+              esac
+            done <<<"$files"
+            echo "Changed files ($changed), benchmark=$benchmark:"; echo "$files"
+          else
+            echo "::warning::Could not retrieve the complete list of changed files; the merged update will be benchmarked."
+          fi
 
           # 8. Squash-merge pinned to the verified head SHA (GitHub rejects it if the head moved).
           gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=squash -f sha="$HEAD_SHA" --jq '.message'

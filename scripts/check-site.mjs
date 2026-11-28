@@ -145,9 +145,9 @@ if (!fs.existsSync(path.join(DATA, 'index.json'))) {
       for (const i of t.issues) err('trends/' + s + ': dashboard validation: ' + i);
       const keys = Object.keys(t.series || {});
       if (!keys.length) {
-        // Accepted only when no comparable run has a measurement for the suite (all legs failed,
+        // Accepted only when no comparable run has a measurement of a non-failed leg for the suite (all legs failed,
         // smoke-only or superseded); the dashboard shows an empty state for it.
-        const measured = runs.filter(r => !r.superseded && r._run).some(r => r._run.groups.some(g => g.suite === s && !M.isSmokeJob(g.job ?? r.job) && g.rows.some(x => M.isNum(x.mean))));
+        const measured = runs.filter(r => !r.superseded && r._run).some(r => r._run.groups.some(g => g.suite === s && g.status !== 'failed' && !M.isSmokeJob(g.job ?? r.job) && g.rows.some(x => M.isNum(x.mean))));
         if (measured) err('trends/' + s + '.json: no series although comparable measurements exist');
         else notes.push('trends/' + s + '.json: no comparable measurements yet (failure-backed or smoke-only suite)');
       }
@@ -166,6 +166,7 @@ if (!fs.existsSync(path.join(DATA, 'index.json'))) {
     for (const g of latest.groups || []) {
       if (M.isSmokeJob(g.job)) err('latest.json: contains smoke-test group ' + g.suite + '/' + g.os + '/' + g.tfm);
       if (!g.rows.some(r => M.isNum(r.mean))) err('latest.json: group without measurements ' + g.suite + '/' + g.os + '/' + g.tfm);
+      if (g.status === 'failed') err('latest.json: contains failed group ' + g.suite + '/' + g.os + '/' + g.tfm);
     }
     const suites = M.uniq((latest.groups || []).map(g => g.suite));
     for (const s of suites) {

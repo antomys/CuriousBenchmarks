@@ -425,54 +425,65 @@
       return { suite: s, pairs: M.pairAcross(cg.fresh, s, axis, fixed), stale: cg.stale };
     }).filter(function (x) { return x.pairs.length || x.stale.length; });
     if (!rows.length) return '';
-    var staleCol = '<th scope="col">Excluded (older commit or other job)</th>';
+    var staleCol = '<th scope="col">Excluded<br><small>(older commit or other job)</small></th>';
     function staleCell(x) {
       var label = axis === 'tfm' ? M.tfmLabel : M.osLabel;
       return '<td>' + (x.stale.length ? esc(x.stale.map(function (g) { return label(g[axis]); }).join(', ')) : '\u2014') + '</td>';
     }
     if (axis === 'tfm') {
       return '<div class="table-wrap"><table><caption>Summary by suite (' + esc(M.osLabel(fixed)) + ')</caption><thead><tr><th scope="col">Suite</th><th scope="col" class="num">Compared</th>' +
-        '<th scope="col" class="num">' + (metric === 'alloc' ? 'Less memory' : 'Faster') + ' on .NET 11</th><th scope="col" class="num">' + (metric === 'alloc' ? 'More memory' : 'Slower') + ' on .NET 11</th><th scope="col" class="num">Similar</th><th scope="col" class="num">Typical ratio .NET 11 / .NET 10</th>' + staleCol + '</tr></thead><tbody>' +
+        '<th scope="col" class="num">' + (metric === 'alloc' ? 'Less memory' : 'Faster') + ' on .NET 11</th><th scope="col" class="num">' + (metric === 'alloc' ? 'More memory' : 'Slower') + ' on .NET 11</th><th scope="col" class="num">' + (metric === 'alloc' ? 'Same memory' : 'Similar') + '</th><th scope="col" class="num">' + (metric === 'alloc' ? 'Typical allocation ratio<br>.NET 11 / .NET 10 <small>(non-zero pairs)</small>' : 'Typical time ratio<br>.NET 11 / .NET 10') + '</th>' + staleCol + '</tr></thead><tbody>' +
         rows.map(function (x) {
-          var c = { R: 0, I: 0, U: 0 }, ratios = [], skipped = 0;
+          var c = { R: 0, I: 0, U: 0 }, pairs = [];
           x.pairs.forEach(function (pr) {
             var a = pr.cells['net10.0'], b = pr.cells['net11.0'];
             if (!a || !b) return;
             var v = M.classify(a, b, metric); if (v) c[v]++;
-            var rt = M.ratio(M.metricValue(b, metric), M.metricValue(a, metric));
-            if (rt === null) { if (M.isNum(M.metricValue(a, metric)) && M.isNum(M.metricValue(b, metric))) skipped++; } else ratios.push(rt);
+            pairs.push([M.metricValue(b, metric), M.metricValue(a, metric)]);
           });
-          var gm = M.geomean(ratios);
+          var rs = M.ratioSummary(pairs);
+          var main = rs.geomean !== null
+            ? ratioText(rs.geomean, false, metric) + '<br><small>geomean of ' + num(rs.positive) + ' non-zero pair' + (rs.positive === 1 ? '' : 's') + '</small>'
+            : rs.eliminated && !rs.introduced ? ratioText(0, false, metric) : 'n/a';
+          var notes = M.ratioNotes(rs, metric);
           return '<tr><th scope="row"><a href="' + href('tfm', { s: x.suite, os: fixed, metric: metric }) + '">' + esc(M.shortSuite(x.suite)) + '</a></th><td class="num">' + num(c.R + c.I + c.U) + '</td>' +
-            '<td class="num">' + num(c.I) + '</td><td class="num">' + num(c.R) + '</td><td class="num">' + num(c.U) + '</td><td class="num">' + (gm ? ratioText(gm) : 'n/a') + (skipped ? ' <small>(' + num(skipped) + ' n/a: zero on .NET 10)</small>' : '') + '</td>' + staleCell(x) + '</tr>';
-        }).join('') + '</tbody></table></div><p class="hint">\u201cTypical ratio\u201d is the geometric mean of .NET 11 \u00F7 .NET 10 over all benchmarks of the suite: below 1.00\u00D7 means .NET 11 is faster (or allocates less). Ratios against a zero value are not defined and are left out.</p>';
+            '<td class="num">' + num(c.I) + '</td><td class="num">' + num(c.R) + '</td><td class="num">' + num(c.U) + '</td><td class="num">' + main + notes.map(function (t) { return '<br><small>' + esc(t) + '</small>'; }).join('') + '</td>' + staleCell(x) + '</tr>';
+        }).join('') + '</tbody></table></div><p class="hint">' + (metric === 'alloc'
+          ? '\u201cTypical allocation ratio\u201d is the geometric mean of .NET 11 \u00F7 .NET 10 allocated bytes over the benchmarks that allocate on <em>both</em> runtimes (non-zero pairs only): below 1.00\u00D7 means .NET 11 allocates less. A benchmark whose allocations .NET 11 removed completely (ratio 0) is counted as an \u201celiminated allocation\u201d, one that allocates only on .NET 11 (0 B on .NET 10) as a \u201cnew allocation\u201d, and one that allocates nothing on either as \u201callocation-free on both\u201d; zero values do not fit a geometric mean, so they are listed next to it instead.'
+          : '\u201cTypical time ratio\u201d is the geometric mean of .NET 11 \u00F7 .NET 10 mean time over the benchmarks of the suite with non-zero times on both runtimes: below 1.00\u00D7 means .NET 11 is faster. Pairs with a zero value do not fit a geometric mean and are counted separately.') + '</p>';
     }
     return '<div class="table-wrap"><table><caption>Summary by suite (' + esc(M.tfmLabel(fixed)) + ')</caption><thead><tr><th scope="col">Suite</th><th scope="col" class="num">Compared</th>' +
       values.map(function (o) { return '<th scope="col" class="num">' + (metric === 'alloc' ? 'Least memory' : 'Fastest') + ' on ' + esc(M.osLabel(o)) + '</th>'; }).join('') +
       values.map(function (o) { return '<th scope="col" class="num">' + esc(M.osLabel(o)) + ' typical</th>'; }).join('') + staleCol + '</tr></thead><tbody>' +
       rows.map(function (x) {
-        var wins = {}, ratios = {}, n = 0;
-        values.forEach(function (o) { wins[o] = 0; ratios[o] = []; });
+        var wins = {}, ratios = {}, undef = {}, n = 0;
+        values.forEach(function (o) { wins[o] = 0; ratios[o] = []; undef[o] = 0; });
         x.pairs.forEach(function (pr) {
           var vals = values.map(function (o) { return pr.cells[o] ? M.metricValue(pr.cells[o], metric) : null; });
           var w = M.pickWinner(vals, values);
           if (!w) return;
           n++;
           w.winners.forEach(function (o) { wins[o]++; });
-          values.forEach(function (o, i) { var rt = M.ratio(vals[i], w.best); if (rt !== null) ratios[o].push(rt); });
+          values.forEach(function (o, i) { var rt = M.ratio(vals[i], w.best); if (rt !== null) ratios[o].push(rt); else if (M.isNum(vals[i])) undef[o]++; });
         });
         return '<tr><th scope="row"><a href="' + href('os', { s: x.suite, tfm: fixed, metric: metric }) + '">' + esc(M.shortSuite(x.suite)) + '</a></th><td class="num">' + num(n) + '</td>' +
           values.map(function (o) { return '<td class="num">' + num(wins[o]) + '</td>'; }).join('') +
-          values.map(function (o) { var gm = M.geomean(ratios[o]); return '<td class="num">' + (gm ? ratioText(gm, true) : 'n/a') + '</td>'; }).join('') + staleCell(x) + '</tr>';
-      }).join('') + '</tbody></table></div><p class="hint">\u201cTypical\u201d is the geometric mean of (value on that OS \u00F7 best value) per benchmark: 1.00\u00D7 means it was always the best. A winner needs at least two measurements; ties count for every tied OS; ratios against a best value of zero are not defined and are left out.</p>';
+          values.map(function (o) {
+            var gm = M.geomean(ratios[o]);
+            var note = undef[o] ? '<br><small>' + num(undef[o]) + (metric === 'alloc' ? ' allocate where<br>the best OS allocates 0\u00A0B' : ' n/a: best is 0') + '</small>' : '';
+            return '<td class="num">' + (gm ? ratioText(gm, true) : 'n/a') + note + '</td>';
+          }).join('') + staleCell(x) + '</tr>';
+      }).join('') + '</tbody></table></div><p class="hint">\u201cTypical\u201d is the geometric mean of (' + (metric === 'alloc' ? 'allocated bytes' : 'mean time') + ' on that OS \u00F7 best value) per benchmark: 1.00\u00D7 means it was always the best' + (metric === 'alloc' ? ' (allocated the least; 0\u00A0B counts as best)' : '') + '. A winner needs at least two measurements; ties count for every tied OS; ratios against a best value of zero are not defined, so they are counted next to the typical value instead.</p>';
   }
 
-  function ratioText(r, plain) {
-    var t = esc(r.toFixed(2)) + '\u00D7';
+  function ratioText(r, plain, metric) {
+    var t = esc(M.fmtRatio(r));
     if (plain) return t;
-    if (r < 0.95) return '<span class="good-text">' + t + ' <small>(faster)</small></span>';
-    if (r > 1.05) return '<span class="bad-text">' + t + ' <small>(slower)</small></span>';
-    return t + ' <small>(similar)</small>';
+    if (r === 0) return '<span class="good-text">' + t + '</span>';
+    var w = M.ratioWords(metric), tone = M.ratioTone(r);
+    if (tone === 'good') return '<span class="good-text">' + t + ' <small>(' + w.better + ')</small></span>';
+    if (tone === 'bad') return '<span class="bad-text">' + t + ' <small>(' + w.worse + ')</small></span>';
+    return t + ' <small>(' + w.same + ')</small>';
   }
 
   function viewAxis(p, axis) {
@@ -534,10 +545,10 @@
           var tail;
           if (axis === 'tfm') {
             var a = pr.cells['net10.0'], b = pr.cells['net11.0'];
-            var pct = a && b ? M.deltaPct(M.metricValue(b, metric), M.metricValue(a, metric)) : null;
+            var pctText = a && b ? M.fmtChangePct(M.metricValue(b, metric), M.metricValue(a, metric), metric) : 'n/a';
             var v = a && b ? M.classify(a, b, metric) : null;
             var word = v === 'I' ? 'Faster on .NET 11' : v === 'R' ? 'Slower on .NET 11' : v === 'U' ? 'Similar' : 'n/a';
-            tail = '<td class="num">' + esc(pct === null ? 'n/a' : M.fmtPct(pct)) + '</td><td>' + (v ? badge(v, metric === 'alloc' ? M.ALLOC_VERDICT : null, metric === 'alloc' ? (v === 'I' ? 'Less memory on .NET 11' : v === 'R' ? 'More memory on .NET 11' : 'Same memory') : word) : 'n/a') + '</td>';
+            tail = '<td class="num">' + esc(pctText) + '</td><td>' + (v ? badge(v, metric === 'alloc' ? M.ALLOC_VERDICT : null, metric === 'alloc' ? (v === 'I' ? 'Less memory on .NET 11' : v === 'R' ? 'More memory on .NET 11' : 'Same memory') : word) : 'n/a') + '</td>';
           } else {
             var w = M.pickWinner(present.map(function (o) { return pr.cells[o] ? M.metricValue(pr.cells[o], metric) : null; }), present);
             tail = '<td>' + esc(w ? w.winners.map(M.osLabel).join(' / ') + (w.winners.length > 1 ? ' (tie)' : '') : 'n/a') + '</td>';
@@ -718,7 +729,7 @@
             var r = x.r, d = M.isNum(x.cur) && M.isNum(x.prev) ? x.cur - x.prev : null;
             return '<tr><td>' + esc(M.shortSuite(r.suite)) + '</td><th scope="row">' + esc(M.caseLabel(r, true)) + '</th><td>' + esc(M.osLabel(r.os) + ' \u00B7 ' + M.tfmLabel(r.tfm)) + '</td>' +
               '<td class="num">' + esc(M.isNum(x.prev) ? M.fmtMetric(x.prev, metric) : '\u2014') + '</td><td class="num">' + esc(M.fmtMetric(x.cur, metric)) + '</td>' +
-              '<td class="num">' + esc(d === null ? '\u2014' : metric === 'alloc' ? M.fmtSignedBytes(d) : M.fmtSignedTime(d)) + '</td><td class="num">' + esc(x.pct === null ? (d !== null ? 'n/a' : '\u2014') : M.fmtPct(x.pct)) + '</td>' +
+              '<td class="num">' + esc(d === null ? '\u2014' : metric === 'alloc' ? M.fmtSignedBytes(d) : M.fmtSignedTime(d)) + '</td><td class="num">' + esc(d === null ? '\u2014' : M.fmtChangePct(x.cur, x.prev, metric)) + '</td>' +
               '<td class="num">' + esc(metric === 'alloc' ? (M.isNum(x.prev) ? '\u00B15% / 16 B' : '\u2014') : (M.isNum(r.thr) ? '\u00B1' + r.thr + '%' : '\u2014')) + '</td><td>' + badge(r[vField], V) + '</td></tr>';
           }).join('') + '</tbody></table></div>' +
           (rows.length > limit ? '<p><button type="button" id="more">Show ' + num(Math.min(200, rows.length - limit)) + ' more (' + num(rows.length - limit) + ' hidden)</button></p>' : '');

@@ -29,6 +29,16 @@
 //   manifest makes the leg a failed leg (stage "invalid-manifest") whose reports are ignored; it never
 //   aborts the ingestion of the other legs. Every output path is checked to stay inside --data.
 //
+// Leg status (from the manifest's CI step outcomes status.build / status.bench / status.verify, all three
+// required, each one of success / failure / cancelled / skipped)
+//   ok       all three outcomes are "success", every case was measured and every report parsed.
+//   partial  build succeeded, the benchmark step ran ("success" or "failure"), at least one case was measured,
+//            but something else is wrong (benchmark step failure, verification not "success", unmeasured cases,
+//            unreadable reports).
+//   failed   no valid measurement, or the build did not succeed, or the benchmark step was "cancelled" or
+//            "skipped". Measurements of a failed leg are stored (they are what was uploaded) but never serve
+//            as a baseline and never feed latest.json or trends.
+//
 // Comparison rule
 //   Every case is compared with the most recent EARLIER run that has the same
 //   (suite, os, tfm, BenchmarkDotNet job, type, method, params) and a valid measurement, skipping
@@ -151,6 +161,22 @@ export function canonicalJson(v) {
   if (Array.isArray(v)) return '[' + v.map(canonicalJson).join(',') + ']';
   if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canonicalJson(v[k])).join(',') + '}';
   return JSON.stringify(v === undefined ? null : v);
+}
+
+/**
+ * Writes data with data[key] = now, unless the file already holds the same content apart from that timestamp:
+ * then the stored timestamp is kept, so an unchanged rebuild or an identical replay rewrites nothing.
+ */
+export function writeJsonStamped(file, data, key, now, pretty = false) {
+  const plain = JSON.parse(JSON.stringify({ ...data, [key]: null }));
+  let stamp = now;
+  try {
+    const old = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (old && typeof old[key] === 'string' && old[key] && canonicalJson({ ...old, [key]: null }) === canonicalJson(plain)) stamp = old[key];
+  } catch { /* missing or unreadable: write a fresh file */ }
+  data[key] = stamp;
+  writeJson(file, data, pretty);
+  return stamp;
 }
 
 function writeJson(file, data, pretty = false) {
@@ -279,7 +305,8 @@ export function manifestProblem(m, id, expectedJob) {
   const st = m.status;
   if (!st || typeof st !== 'object' || Array.isArray(st)) return 'manifest status is missing';
   for (const k of ['build', 'bench', 'verify']) {
-    if (st[k] !== null && st[k] !== undefined && st[k] !== '' && !STEP_OUTCOMES.includes(st[k])) return 'manifest status.' + k + ' ' + JSON.stringify(st[k]) + ' is invalid';
+    if (st[k] === null || st[k] === undefined || st[k] === '') return 'manifest status.' + k + ' is missing (all CI outcomes build, bench and verify are required)';
+    if (!STEP_OUTCOMES.includes(st[k])) return 'manifest status.' + k + ' ' + JSON.stringify(st[k]) + ' is invalid';
   }
   return null;
 }
@@ -328,17 +355,22 @@ export function readLeg(dir, id, expectedJob = null) {
   for (const r of g.rows) if (seen.get(caseKey(r)) > 1 && r.job) r.params = (r.params ? r.params + ', ' : '') + 'Job=' + r.job;
   for (const r of g.rows) delete r.job;
 
-  const st = m.status;
+  const st = m.status; // all three outcomes present and valid (manifestProblem)
   const failedRows = g.rows.filter(r => r.mean === null).length;
   const validRows = g.rows.length - failedRows;
-  if (validRows === 0) g.status = 'failed';
-  else if (st.bench === 'failure' || (st.verify && st.verify !== 'success') || failedRows > 0 || errors.length) g.status = 'partial';
+  // The measurements cannot be trusted unless the build succeeded and the benchmark step actually ran to an end.
+  const untrusted = st.build !== 'success' || st.bench === 'cancelled' || st.bench === 'skipped';
+  const allSuccess = st.build === 'success' && st.bench === 'success' && st.verify === 'success';
+  if (validRows === 0 || untrusted) g.status = 'failed';
+  else if (!allSuccess || failedRows > 0 || errors.length) g.status = 'partial';
+  else g.status = 'ok';
   let stage = null;
-  if (st.build && st.build !== 'success') stage = 'build';
-  else if (st.bench && st.bench !== 'success') stage = 'benchmark';
+  if (st.build !== 'success') stage = 'build';
+  else if (st.bench !== 'success') stage = 'benchmark';
   else if (g.rows.length === 0) stage = 'no-results';
   else if (failedRows) stage = 'some-cases';
-  else if (st.verify && st.verify !== 'success') stage = 'verify';
+  else if (st.verify !== 'success') stage = 'verify';
+  else if (errors.length) stage = 'invalid-report';
   g.failure = g.status === 'ok' ? null : {
     stage,
     message: [
@@ -347,6 +379,7 @@ export function readLeg(dir, id, expectedJob = null) {
       stage === 'no-results' ? 'No BenchmarkDotNet JSON report was produced' : null,
       stage === 'verify' ? 'Result verification ' + st.verify : null,
       failedRows ? failedRows + ' case(s) produced no measurement' : null,
+      untrusted && validRows ? validRows + ' measured case(s) were stored but are not used as a baseline, for the latest results or trends' : null,
       ...errors,
     ].filter(Boolean).join('; ') || 'Leg failed',
   };
@@ -495,6 +528,9 @@ function counts(run) {
   return c;
 }
 
+/** Only measurements of a leg that did not fail may serve as baselines, latest results or trends. */
+export const baselineGroup = g => g.status !== 'failed';
+
 /**
  * Recomputes every derived comparison in chronological order (oldest first): marks superseded
  * attempts, fills prevRuns and row prev/prevMean/prevAlloc/thr/v/va. Mutates the runs.
@@ -530,6 +566,7 @@ export function compareAll(runs) {
     }
     if (run.superseded) continue; // superseded attempts never serve as a baseline
     for (const g of run.groups) {
+      if (!baselineGroup(g)) continue; // failed legs (e.g. cancelled benchmark step) never serve as a baseline
       const bk = legKey(g) + '|' + String(g.job ?? run.job ?? '').toLowerCase();
       let m = base.get(bk);
       if (!m) { m = new Map(); base.set(bk, m); }
@@ -554,7 +591,7 @@ function indexEntry(run) {
 
 /** A run/group may feed latest.json, trends and the overview only if it is a real, current measurement. */
 const comparableRun = run => !run.superseded;
-const comparableGroup = (run, g) => comparableRun(run) && !isSmokeJob(g.job ?? run.job);
+const comparableGroup = (run, g) => comparableRun(run) && !isSmokeJob(g.job ?? run.job) && baselineGroup(g);
 
 /**
  * Rebuilds everything derived from runs/*.json: comparisons inside the run files, index.json,
@@ -604,17 +641,17 @@ export function rebuildAll(dataDir, opts = {}) {
   }
   const now = opts.now || new Date().toISOString();
   const groups = [...latestByLeg.values()].sort((a, b) => legKey(a).localeCompare(legKey(b)));
-  writeJson(safeJoin(dataDir, 'latest.json'), {
+  writeJsonStamped(safeJoin(dataDir, 'latest.json'), {
     schema: SCHEMA,
     generated: now,
     description: 'Newest comparable (non-smoke, non-superseded) result for every (suite, os, tfm) leg across all runs.',
     fields: FIELDS,
     groups: groups.map(g => ({ ...g, rows: g.rows.map(rowToArray) })),
-  });
+  }, 'generated', now);
   const entries = runs.map(indexEntry).reverse(); // newest first
   const headline = entries.find(e => !e.smoke && !e.superseded) || entries[0] || null;
   const index = { schema: SCHEMA, updated: now, latest: headline ? headline.id : null, suites: [...suites].sort(), runs: entries };
-  writeJson(safeJoin(dataDir, 'index.json'), index, true);
+  writeJsonStamped(safeJoin(dataDir, 'index.json'), index, 'updated', now, true); // sets index.updated
   return index;
 }
 
@@ -681,7 +718,7 @@ function summaryMarkdown(run, c, siteUrl, rejected = []) {
   lines.push('| Cases | Slower | Faster | Within noise | New | Unavailable | Failed legs | Missing legs |', '|---:|---:|---:|---:|---:|---:|---:|---:|');
   lines.push('| ' + [c.cases, c.regressions, c.improvements, c.unchanged, c.new, c.unavailable, c.failedLegs + ' / ' + (c.plannedLegs ?? c.legs), c.missingLegs].join(' | ') + ' |', '');
   const all = [];
-  for (const g of run.groups) for (const r of g.rows) if (r.v === 'R' || r.v === 'I') all.push({ g, r, pct: (r.mean - r.prevMean) / r.prevMean * 100 });
+  for (const g of run.groups) if (baselineGroup(g)) for (const r of g.rows) if (r.v === 'R' || r.v === 'I') all.push({ g, r, pct: (r.mean - r.prevMean) / r.prevMean * 100 });
   all.sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
   if (all.length) {
     lines.push('Largest changes (beyond the noise band):', '', '| Suite | Benchmark | OS | TFM | Previous | Current | Delta |', '|---|---|---|---|---:|---:|---:|');

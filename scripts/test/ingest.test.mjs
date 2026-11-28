@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { ingest, parseReport, prune, rebuildAll, loadRunFile, migrateLegacy, safeJoin } from '../ingest.mjs';
 import { verifyArtifacts } from '../verify-bdn.mjs';
-import { resolveOut } from '../build-site.mjs';
+import { resolveOut, buildSite } from '../build-site.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const M = createRequire(import.meta.url)(path.join(ROOT, 'site', 'js', 'model.js'));
@@ -395,6 +395,162 @@ test('build-site --out refuses symbolic links and junctions below the temp direc
   assert.throws(() => resolveOut(path.join(mid, 'deep', 'out')), /symbolic link or junction/);
   // a plain directory next to them is accepted
   assert.equal(resolveOut(path.join(base, 'plain', 'out')), path.join(fs.realpathSync.native(base), 'plain', 'out'));
+});
+
+/** A temporary copy of the source trees: <base>/src/site (copy of site/) and <base>/src/data (a small store). */
+function siteSources(name) {
+  const base = tmp(name);
+  const siteDir = path.join(base, 'src', 'site'), dataDir = path.join(base, 'src', 'data');
+  fs.cpSync(path.join(ROOT, 'site'), siteDir, { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'sources'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'runs'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'index.json'), '{"runs":[]}\n');
+  fs.writeFileSync(path.join(dataDir, 'runs', 'r1.json'), '{}\n');
+  fs.writeFileSync(path.join(dataDir, 'sources', 'r1.json'), '{}\n');
+  fs.writeFileSync(path.join(dataDir, 'README.md'), '# data\n');
+  // something outside both trees that a link could point at
+  const outside = path.join(base, 'outside'); fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(outside, 'victim.txt'), 'precious');
+  const out = resolveOut(path.join(base, 'out'));
+  fs.mkdirSync(out); fs.writeFileSync(path.join(out, 'sentinel'), 'old build');
+  return { base, siteDir, dataDir, outside, out };
+}
+
+test('build-site assembles plain copies of site/ and docs/data and verifies them', () => {
+  const s = siteSources('build');
+  const res = buildSite({ out: s.out, siteDir: s.siteDir, dataDir: s.dataDir });
+  assert.equal(fs.readFileSync(path.join(s.out, '.nojekyll'), 'utf8'), '');
+  assert.equal(fs.readFileSync(path.join(s.out, 'index.html'), 'utf8'), fs.readFileSync(path.join(s.siteDir, 'index.html'), 'utf8'));
+  assert.ok(fs.existsSync(path.join(s.out, 'data', 'index.json')) && fs.existsSync(path.join(s.out, 'data', 'runs', 'r1.json')));
+  assert.ok(!fs.existsSync(path.join(s.out, 'data', 'sources')), 'source records are not published');
+  assert.ok(!fs.existsSync(path.join(s.out, 'data', 'README.md')), 'markdown is not published');
+  assert.ok(!fs.existsSync(path.join(s.out, 'sentinel')), 'the previous build is replaced');
+  assert.ok(res.files > 3);
+});
+
+test('build-site refuses symbolic links and junctions anywhere in the source trees, before touching <out>', () => {
+  const dirType = process.platform === 'win32' ? 'junction' : 'dir';
+  const refused = (s, re) => {
+    assert.throws(() => buildSite({ out: s.out, siteDir: s.siteDir, dataDir: s.dataDir }), re);
+    assert.equal(fs.readFileSync(path.join(s.out, 'sentinel'), 'utf8'), 'old build', '<out> untouched');
+    assert.ok(!fs.existsSync(path.join(s.out, '.nojekyll')));
+    assert.deepEqual(fs.readdirSync(s.outside).sort(), ['victim.txt']);
+    assert.equal(fs.readFileSync(path.join(s.outside, 'victim.txt'), 'utf8'), 'precious');
+  };
+  // a directory link inside site/ and inside docs/data
+  let s = siteSources('link-site-dir');
+  fs.symlinkSync(s.outside, path.join(s.siteDir, 'js', 'linked'), dirType);
+  refused(s, /site\/js\/linked is a symbolic link or junction/);
+  s = siteSources('link-data-dir');
+  fs.symlinkSync(s.outside, path.join(s.dataDir, 'runs', 'linked'), dirType);
+  refused(s, /docs\/data\/runs\/linked is a symbolic link or junction/);
+  // links in the parts that are not published (sources/) are refused as well
+  s = siteSources('link-data-sources');
+  fs.symlinkSync(s.outside, path.join(s.dataDir, 'sources', 'linked'), dirType);
+  refused(s, /symbolic link or junction/);
+  // a link named .nojekyll (the marker the build creates) and links as the tree roots
+  s = siteSources('link-nojekyll-dir');
+  fs.symlinkSync(s.outside, path.join(s.siteDir, '.nojekyll'), dirType);
+  refused(s, /site\/\.nojekyll is a symbolic link or junction/);
+  s = siteSources('link-root');
+  const realSite = s.siteDir + '-real'; fs.renameSync(s.siteDir, realSite); fs.symlinkSync(realSite, s.siteDir, dirType);
+  refused(s, /refusing source tree site: it is a symbolic link or junction/);
+  // a plain .nojekyll file in site/ is refused too (the marker is always generated)
+  s = siteSources('plain-nojekyll');
+  fs.writeFileSync(path.join(s.siteDir, '.nojekyll'), '');
+  refused(s, /must not contain \.nojekyll/);
+});
+
+test('build-site refuses symbolic links to files (incl. one named .nojekyll)', (t) => {
+  const probe = tmp('file-link-probe');
+  try { fs.writeFileSync(path.join(probe, 'f'), ''); fs.symlinkSync(path.join(probe, 'f'), path.join(probe, 'l'), 'file'); }
+  catch (e) { if (e.code === 'EPERM') { t.skip('creating file symbolic links needs a privilege on this host'); return; } throw e; }
+  for (const [where, rel] of [['site', '.nojekyll'], ['site', path.join('js', 'evil.js')], ['data', path.join('runs', 'evil.json')]]) {
+    const s = siteSources('file-link');
+    fs.symlinkSync(path.join(s.outside, 'victim.txt'), path.join(where === 'site' ? s.siteDir : s.dataDir, rel), 'file');
+    assert.throws(() => buildSite({ out: s.out, siteDir: s.siteDir, dataDir: s.dataDir }), /is a symbolic link or junction/, rel);
+    assert.equal(fs.readFileSync(path.join(s.outside, 'victim.txt'), 'utf8'), 'precious', 'link target not truncated');
+    assert.equal(fs.readFileSync(path.join(s.out, 'sentinel'), 'utf8'), 'old build');
+  }
+});
+
+/** Writes a leg directory with an arbitrary manifest status object (no defaults). */
+function rawLeg(inputDir, status, cases = c1(100)) {
+  const dir = path.join(inputDir, 'bdn-ubuntu-net11.0-Benchmarks.A');
+  fs.mkdirSync(path.join(dir, 'results'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify({ suite: 'Benchmarks.A', os: 'ubuntu', tfm: 'net11.0', job: 'short', status }));
+  if (cases) fs.writeFileSync(path.join(dir, 'results', 'Benchmarks.A.X-report-full-compressed.json'), JSON.stringify(report(cases)));
+  return inputDir;
+}
+
+test('all three CI outcomes are required; a leg is ok only when all of them succeeded', () => {
+  const base = tmp('status'); const data = path.join(base, 'data');
+  const failureOf = (res) => runFile(data, res.id).failures[0];
+  let n = 0;
+  const ingestStatus = (status, cases) => run(data, rawLeg(path.join(base, 'in' + (++n)), status, cases), { runId: 500 + n, ts: '2026-11-0' + Math.min(n, 9) + 'T00:00:00Z' });
+  for (const st of [{}, { build: 'success', bench: 'success' }, { build: 'success', verify: 'success' }, { bench: 'success', verify: 'success' },
+    { build: 'success', bench: 'success', verify: '' }, { build: 'success', bench: 'done', verify: 'success' }]) {
+    const res = ingestStatus(st);
+    const g = runFile(data, res.id).groups[0];
+    assert.equal(g.status, 'failed', JSON.stringify(st));
+    assert.equal(g.rows.length, 0, 'reports of a leg with an incomplete manifest are ignored');
+    assert.equal(failureOf(res).stage, 'invalid-manifest');
+    assert.match(failureOf(res).message, /status\.(build|bench|verify) (is missing|"done" is invalid)/);
+  }
+  fs.rmSync(data, { recursive: true, force: true });
+  n = 0;
+  const ok = ingestStatus({ build: 'success', bench: 'success', verify: 'success' }, c1(100));
+  assert.equal(runFile(data, ok.id).groups[0].status, 'ok');
+  assert.equal(runFile(data, ok.id).failures.length, 0);
+  // cancelled / skipped benchmark step with rows: failed, rows stored but never a baseline / latest / trend
+  for (const bench of ['cancelled', 'skipped']) {
+    const res = ingestStatus({ build: 'success', bench, verify: 'skipped' }, c1(500));
+    const r = runFile(data, res.id);
+    assert.equal(r.groups[0].status, 'failed', bench);
+    assert.equal(r.groups[0].rows[0].mean, 500, 'measurements are stored');
+    assert.equal(failureOf(res).stage, 'benchmark');
+    assert.match(failureOf(res).message, new RegExp('Benchmark run ' + bench + '.*not used as a baseline'));
+    const latest = JSON.parse(fs.readFileSync(path.join(data, 'latest.json'), 'utf8'));
+    assert.equal(latest.groups[0].run, ok.id, 'a failed leg never becomes the latest result');
+  }
+  const after = ingestStatus({ build: 'success', bench: 'success', verify: 'success' }, c1(102));
+  assert.deepEqual(runFile(data, after.id).prevRuns, [ok.id], 'compared with the last trusted run');
+  assert.equal(rowOf(data, after.id).prevMean, 100);
+  assert.equal(rowOf(data, after.id).v, 'U');
+  const trend = JSON.parse(fs.readFileSync(path.join(data, 'trends', 'Benchmarks.A.json'), 'utf8'));
+  assert.deepEqual(trend.runs.map(x => x.id), [ok.id, after.id], 'failed legs are not in the trend');
+  // build not successful with rows: failed (stage build)
+  const b = ingestStatus({ build: 'failure', bench: 'success', verify: 'success' }, c1(100));
+  assert.equal(runFile(data, b.id).groups[0].status, 'failed');
+  assert.equal(failureOf(b).stage, 'build');
+  // benchmark step failure with measurements: partial; verification not successful: partial (stage verify)
+  const p = ingestStatus({ build: 'success', bench: 'failure', verify: 'success' }, c1(100));
+  assert.equal(runFile(data, p.id).groups[0].status, 'partial');
+  assert.equal(failureOf(p).stage, 'benchmark');
+  for (const verify of ['failure', 'skipped', 'cancelled']) {
+    const v = ingestStatus({ build: 'success', bench: 'success', verify }, c1(100));
+    assert.equal(runFile(data, v.id).groups[0].status, 'partial', verify);
+    assert.equal(failureOf(v).stage, 'verify');
+  }
+  assert.match(checkSite(data), /site and data OK/);
+});
+
+test('timestamps in index.json / latest.json only change with their content', () => {
+  const base = tmp('stamps'); const data = path.join(base, 'data');
+  const input = newInput(base, 'a', [{ cases: c1(100) }]);
+  const at = (now, inp = input, runId = 9) => ingest({ input: inp, data, job: 'short', sha: SHA(runId), timestamp: '2026-11-10T00:00:00Z', 'run-id': String(runId), 'run-attempt': '1', env: {}, quiet: true, now });
+  at('2026-11-10T01:00:00.000Z');
+  assert.equal(index(data).updated, '2026-11-10T01:00:00.000Z');
+  const before = snapDir(data);
+  rebuildAll(data, { now: '2026-11-11T00:00:00.000Z' });
+  assert.deepEqual(snapDir(data), before, 'a rebuild with another clock is byte-identical');
+  const again = at('2026-11-12T00:00:00.000Z', newInput(base, 'a-again', [{ cases: c1(100) }]));
+  assert.equal(again.replay, true);
+  assert.deepEqual(snapDir(data), before, 'an identical replay with another clock is byte-identical');
+  // new content -> new timestamps
+  at('2026-11-13T00:00:00.000Z', newInput(base, 'b', [{ cases: c1(120) }]), 10);
+  assert.equal(index(data).updated, '2026-11-13T00:00:00.000Z');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'latest.json'), 'utf8')).generated, '2026-11-13T00:00:00.000Z');
 });
 
 test('dashboard validation rejects unsafe values', () => {
