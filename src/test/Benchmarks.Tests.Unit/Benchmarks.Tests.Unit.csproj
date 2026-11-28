@@ -28,6 +28,10 @@
 
     <ItemGroup>
         <ProjectReference Include="..\..\main\Benchmarks.CollectionSize\Benchmarks.CollectionSize.csproj"/>
+        <ProjectReference Include="..\..\main\Benchmarks.DynamicPredicateParser\Benchmarks.DynamicPredicateParser.csproj"/>
+        <ProjectReference Include="..\..\main\Benchmarks.Flattening\Benchmarks.Flattening.csproj"/>
+        <ProjectReference Include="..\..\main\Benchmarks.Serializers.Binary\Benchmarks.Serializers.Binary.csproj"/>
+        <ProjectReference Include="..\..\main\Benchmarks.SortArrayByArray\Benchmarks.SortArrayByArray.csproj"/>
         <ProjectReference Include="..\..\main\Benchmarks.Enum\Benchmarks.Enum.csproj"/>
         <ProjectReference Include="..\..\main\Benchmarks.GroupByVsDistinct\Benchmarks.GroupByVsDistinct.csproj"/>
         <ProjectReference Include="..\..\main\Benchmarks.Iterators\Benchmarks.Iterators.csproj"/>
