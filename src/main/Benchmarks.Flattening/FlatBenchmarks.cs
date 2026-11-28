@@ -6,7 +6,7 @@ using Bogus;
 
 namespace Benchmarks.Flattening;
 
-[MemoryDiagnoser, MarkdownExporter, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
+[MarkdownExporter, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), ExcludeFromCodeCoverage]
 public class FlatBenchmarks
 {

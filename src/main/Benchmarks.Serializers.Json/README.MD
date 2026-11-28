@@ -38,6 +38,14 @@ The main purpose is to compare different JSON serializers:
 - [UTF8Json](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Text.Json/ref/System.Text.Json.cs)
 ```
 
+> **Note: Jil runs from a patched assembly on .NET 9+.** Jil 2.17.0 (unmaintained; 3.0 prereleases are unchanged) cannot
+> deserialize typed payloads on .NET 9 or later: a static initializer calls `typeof(TimeSpan).GetMethod("FromSeconds", ...)`,
+> which became ambiguous when .NET 9 added `TimeSpan.FromSeconds(long)` overloads. The build therefore copies a patched
+> `Jil.dll` into the output in which that dead lookup (the field is never read) is replaced by `null`; 12 IL bytes change,
+> pinned by SHA-256 before and after. Serialization, the deserializer IL Jil generates and the measured code paths are
+> unchanged, and the NuGet package cache is not modified. See
+> [`Jil.Net9Patch.targets`](../Benchmarks.Serializers/Build/Jil.Net9Patch.targets).
+
 <a name="machine-information"></a>
 
 ## Machine Information

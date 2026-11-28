@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Text;
 using Benchmark.Serializers.Models;
@@ -10,8 +10,7 @@ using Bogus;
 
 namespace Benchmarks.Serializers.Binary.Benchmarks;
 
-[MemoryDiagnoser,
- CategoriesColumn,
+[CategoriesColumn,
  AllStatisticsColumn,
  Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), ExcludeFromCodeCoverage]

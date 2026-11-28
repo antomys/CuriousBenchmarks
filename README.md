@@ -225,44 +225,36 @@ Preview the dashboard locally from the repository root with `python -m http.serv
 <!-- GETTING STARTED -->
 ## Getting Started
 
-Welcome to the Curious Benchmarks! This repository is designed to help you explore and understand performance characteristics of various .NET approaches. Follow these steps to get started:
 ### Prerequisites
 
-- Install [.NET SDK](https://dotnet.microsoft.com/en-us/download) (version 9.0 or later)
-- Install [BenchmarkDotNet](https://benchmarkdotnet.org/articles/overview.html) (**Included** in the project)
-
+Install the [.NET 11.0.100 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). It builds both target frameworks; the .NET 10 SDK is not required. To run the suites on both frameworks, install the [.NET 10 runtime](https://dotnet.microsoft.com/download/dotnet/10.0) alongside the .NET 11 runtime included with the SDK. Check `dotnet --list-runtimes` for both `Microsoft.NETCore.App 10.x` and `11.x`. BenchmarkDotNet is restored with the solution.
 
 ### Installation
 
-1. **Clone the Repository**
-    ```shell
-   git clone https://github.com/antomys/CuriousBenchmarks.git
-   cd .\src\main
-   ```
+From a terminal:
 
+```shell
+git clone https://github.com/antomys/CuriousBenchmarks.git
+cd CuriousBenchmarks
+dotnet restore Benchmarks.sln
+dotnet build Benchmarks.sln -c Release --no-restore
+```
 
-2. **Build the Solution**
-    ```shell
-   dotnet build
-   ```
+## Usage
 
-3. **Run Benchmarks.** Navigate to a specific benchmark project and run:
-    ```shell
-   dotnet run -c Release
-   ```
+From the repository root, choose a suite and specify the framework with `-f`. For example, smoke-test the same suite on each runtime:
+
+```shell
+dotnet run -c Release -f net10.0 --project src/main/Benchmarks.Enum -- --filter '*' --job dry --exporters json
+dotnet run -c Release -f net11.0 --project src/main/Benchmarks.Enum -- --filter '*' --job dry --exporters json
+```
+
+The dry job checks that cases execute; use `--job short` for measurements. BenchmarkDotNet prints a summary and writes reports under `BenchmarkDotNet.Artifacts/results/`. Add `--artifacts <directory>` after `--` to keep the two runs separate.
+
+[SortArrayByArray](src/main/Benchmarks.SortArrayByArray/README.MD) stops at 10,000 items by default. Set `BENCH_SORT_LARGE=1` before launching it to include 100,000 items; even a dry case at that size can take more than 35 minutes.
+
+BenchmarkDotNet 0.15.8 recognizes runtimes only through .NET 10. On `net11.0` the suites select a .NET 11 toolchain for the generated benchmark process and disable parallel benchmark builds. The selected CLI job still applies; no extra flags are needed.
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
-
-4. Interpret Results 
-   - Benchmark results will be displayed in the console;
-   - Detailed reports are generated in the `BenchmarkDotNet.Artifacts` folder.
-
-5. Explore and Contribute 
-   - Check out different benchmark projects in the repository 
-   - Feel free to add your own benchmarks or improve existing ones 
-   - Submit pull requests for any enhancements or new investigations
-
-
-Happy benchmarking! If you have any questions or suggestions, please open an issue in the repository.
 
 
 <!-- CONTRIBUTING -->

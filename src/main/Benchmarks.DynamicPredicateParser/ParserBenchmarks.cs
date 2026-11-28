@@ -13,7 +13,7 @@ namespace Benchmarks.DynamicPredicateParser;
 ///     Distinct/GroupBy benchmarks.
 /// </summary>
 [Config(typeof(PackageConfig))]
-[MemoryDiagnoser, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
+[CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), MarkdownExporterAttribute.GitHub, CsvMeasurementsExporter, RPlotExporter, ExcludeFromCodeCoverage]
 public class ParserBenchmarks
 {

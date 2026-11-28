@@ -1,28 +1,23 @@
-﻿using Benchmarks.Serializers;
+using Benchmarks.Serializers;
 using Benchmarks.Serializers.Models;
 using BenchmarkDotNet.Attributes;
 
 namespace Benchmarks.Serializers.Json.Benchmarks;
 
+// On .NET 9+ these cases run against a build-time patched Jil 2.17.0 (a dead TimeSpan.FromSeconds reflection
+// lookup in a static initializer is replaced by null); see src/main/Benchmarks.Serializers/Build/Jil.Net9Patch.targets.
+// The patch runs once at type initialization and does not touch the measured deserialization path.
 public partial class DeserializationBenchmark
 {
-    // Jil 2.17.0 typed deserialization is unsupported on .NET 9+: InlineDeserializer<T> static ctor throws
-    // AmbiguousMatchException for TimeSpan.FromSeconds(Int64), so [Benchmark] is applied only below .NET 9.
     [BenchmarkCategory(Group.DeserializationString)]
-#if !NET9_0_OR_GREATER
     [Benchmark]
-#endif
     public ICollection<SimpleModel> JilString()
     {
         return Serializers.JilDeserialize<SimpleModel>(_testString);
     }
 
-    // Jil 2.17.0 typed deserialization is unsupported on .NET 9+: InlineDeserializer<T> static ctor throws
-    // AmbiguousMatchException for TimeSpan.FromSeconds(Int64), so [Benchmark] is applied only below .NET 9.
     [BenchmarkCategory(Group.DeserializationByte)]
-#if !NET9_0_OR_GREATER
     [Benchmark]
-#endif
     public ICollection<SimpleModel> JilBytes()
     {
         return Serializers.JilDeserializeBytes<SimpleModel>(_testBytes);
