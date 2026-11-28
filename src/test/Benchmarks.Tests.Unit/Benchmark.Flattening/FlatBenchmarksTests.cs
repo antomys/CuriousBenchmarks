@@ -28,12 +28,16 @@ public sealed class FlatBenchmarksTests
         reflection.Values.OrderBy(v => v, StringComparer.Ordinal).Should().Equal(direct.Values.OrderBy(v => v, StringComparer.Ordinal));
     }
 
-    [Fact(Skip = "Benchmark code issue: reflection variant uses CLR property names (Email, IsEmailConfirmed, ...) " +
-                 "while the direct variant uses custom keys (email, isEmailTrusted, ...), so results are not key-identical.")]
+    [Fact]
     public void Reflection_And_Direct_ShouldProduce_Same_Keys()
     {
         var benchmarks = Create();
 
-        benchmarks.ToFlatReflection().Should().BeEquivalentTo(benchmarks.ToFlatDirectModel());
+        var reflection = benchmarks.ToFlatReflection();
+        reflection.Keys.Should().BeEquivalentTo(new[]
+        {
+            "email", "isEmailTrusted", "isPhoneTrusted", "phone", "address", "city", "country"
+        });
+        reflection.Should().BeEquivalentTo(benchmarks.ToFlatDirectModel());
     }
 }

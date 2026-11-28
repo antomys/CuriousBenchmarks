@@ -77,8 +77,7 @@ public sealed class BinarySerializerTests
         AssertEquivalent(BinarySerializers.MessagePackDeserializeBytes<SimpleModel>(BinarySerializers.MsgPackLightSerializeBytes(models)), models);
     }
 
-    [Theory(Skip = "Benchmark bug: Serializers.FlatBufferSerializeBytes creates tables/strings between StartModelsVector and EndVector and discards the created offsets, so the vector contains garbage (ModelsLength != input count, e.g. 6 for 1 or 5 models, 7 for 100).")]
-    [InlineData(1), InlineData(5), InlineData(100)]
+    [Theory, InlineData(0), InlineData(1), InlineData(5), InlineData(100)]
     public void FlatBuffers_RoundTrip(int count)
     {
         var models = CreateModels(count);
@@ -89,9 +88,8 @@ public sealed class BinarySerializerTests
         var actual = Enumerable.Range(0, count)
             .Select(i => result.Models(i)!.Value)
             .Select(m => (m.TestInt, m.TestString, m.TestBool))
-            .OrderBy(t => t.TestInt)
             .ToArray();
-        var expected = models.Select(m => (m.TestInt, m.TestString, m.TestBool)).OrderBy(t => t.TestInt).ToArray();
+        var expected = models.Select(m => (m.TestInt, m.TestString, m.TestBool)).ToArray();
 
         actual.Should().Equal(expected);
     }

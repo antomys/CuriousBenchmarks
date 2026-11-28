@@ -92,10 +92,20 @@ public class FlatBenchmarks
             if (value is null)
                 continue;
 
-            var key = prop.Name;
-
             if (value is string || value is bool || value is DateTime || value.GetType().IsPrimitive)
             {
+                // Match the output keys of the direct model rather than exposing CLR names.
+                var key = prop.Name switch
+                {
+                    nameof(UnflatModel.Email) => "email",
+                    nameof(UnflatModel.IsEmailConfirmed) => "isEmailTrusted",
+                    nameof(UnflatModel.IsPhoneConfirmed) => "isPhoneTrusted",
+                    nameof(UnflatModel.Phone) => "phone",
+                    nameof(InternalModel.Address) => "address",
+                    nameof(InternalModel.City) => "city",
+                    nameof(InternalModel.Country) => "country",
+                    _ => prop.Name
+                };
                 flatModel.TryAdd(key, value.ToString());
                 continue;
             }

@@ -1,4 +1,4 @@
-﻿using Benchmark.Serializers.Models;
+using Benchmark.Serializers.Models;
 using Benchmarks.Serializers.Models;
 using Google.FlatBuffers;
 
@@ -7,47 +7,35 @@ namespace Benchmarks.Serializers.Binary;
 public static partial class Serializers
 {
     /// <summary>
-    ///     Serializes with <see cref="MemoryPack.MemoryPackSerializer" />.
+    ///     Opens the FlatBuffers root table without materializing the models.
     /// </summary>
-    /// <returns>
-    ///     <see cref="ICollection{T}" />
-    /// </returns>
     public static SimpleFlatBufferModels FlatBufferDeserializeBytes<T>(byte[] bytes)
     {
         var buf = new ByteBuffer(bytes);
 
         return SimpleFlatBufferModels.GetRootAsSimpleFlatBufferModels(buf);
     }
-    
+
     /// <summary>
-    ///     Serializes with <see cref="MemoryPack.MemoryPackSerializer" />.
+    ///     Serializes the models in input order using FlatBuffers.
     /// </summary>
-    /// <returns>
-    ///     <see cref="byte" />
-    /// </returns>
     public static byte[] FlatBufferSerializeBytes(Span<SimpleModel> simpleModels)
     {
         var builder = new FlatBufferBuilder(1024);
-        SimpleFlatBufferModels.StartModelsVector(builder, simpleModels.Length);
+        var offsets = new Offset<SimpleFlatBufferModel>[simpleModels.Length];
 
         for (var i = 0; i < simpleModels.Length; i++)
         {
-            SimpleFlatBufferModel.CreateSimpleFlatBufferModel(
-                builder,
-                simpleModels[i].TestInt,
-                builder.CreateString(simpleModels[i].TestString),
-                simpleModels[i].TestBool);
+            var model = simpleModels[i];
+            var testString = builder.CreateString(model.TestString);
+            offsets[i] = SimpleFlatBufferModel.CreateSimpleFlatBufferModel(
+                builder, model.TestInt, testString, model.TestBool);
         }
 
-        var models = builder.EndVector();
+        var models = SimpleFlatBufferModels.CreateModelsVector(builder, offsets);
+        var root = SimpleFlatBufferModels.CreateSimpleFlatBufferModels(builder, models);
+        SimpleFlatBufferModels.FinishSimpleFlatBufferModelsBuffer(builder, root);
 
-        SimpleFlatBufferModels.StartSimpleFlatBufferModels(builder);
-        SimpleFlatBufferModels.AddModels(builder, models);
-
-        var simpleFlatBufferModel = SimpleFlatBufferModels.EndSimpleFlatBufferModels(builder);
-        
-        builder.Finish(simpleFlatBufferModel.Value);
-        
         return builder.SizedByteArray();
     }
 }
