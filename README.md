@@ -278,7 +278,7 @@ The dry job checks that cases execute; use `--job short` for measurements. Bench
 
 ## Known limitations
 
-- Benchmark runs with no summaries (for example, an unmatched filter or invalid arguments) exit non-zero. Informational requests (`--list`, `--info`, `--help` / `-h`, `--version`) can succeed without running benchmarks.
+- Benchmark runs with no summaries (for example, an unmatched filter or invalid arguments) exit non-zero. Informational requests (`--list`, `--info`, `--help`, `--version`) can succeed without running benchmarks.
 - BenchmarkDotNet 0.15.8 recognizes runtimes only through .NET 10. The `net11.0` suites fix the generated process to the out-of-process .NET 11 toolchain and disable parallel benchmark builds. Toolchain selectors (`--inProcess` / `-i`, `--cli`, `--runtimes` / `-r` including NativeAOT, `--coreRun`, `--clrVersion`, `--monoPath`, and `--ilCompilerVersion`) are rejected rather than silently overridden. Remove those options or use a `net10.0` suite build. CLI jobs such as `--job dry` still apply.
 - QueryBuilder now uses `QueryHelpers` and `QueryBuilder` from the `Microsoft.AspNetCore.App` shared framework (ASP.NET Core 10 or 11, matching the TFM), rather than the `Microsoft.AspNetCore.Http.Extensions` 2.3.9 and `Microsoft.AspNetCore.WebUtilities` 9.0.14 packages. Keep that version change in mind when comparing results with older runs.
 <p align="right">(<a href="#readme-top">back to top</a>)</p>

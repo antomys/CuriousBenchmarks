@@ -48,6 +48,11 @@ The main purpose is to compare different JSON serializers:
 > unchanged, and the NuGet package cache is not modified. See
 > [`Jil.Net9Patch.targets`](../Benchmarks.Serializers/Build/Jil.Net9Patch.targets).
 
+### Fairness
+
+* Every library runs against the same seeded dataset (Bogus seed `20240426`); JsonSrcGen's model is filled with copies of the same values.
+* No per-call setup inside measured methods: options, settings, contexts and JsonSrcGen's destination array are static/shared and created once. Only work inherent to a library's API (e.g. UTF-8 to string conversion where it has no byte API, or ServiceStack's scoped `JsConfig.With`) stays in the measured call.
+
 <a name="machine-information"></a>
 
 ## Machine Information

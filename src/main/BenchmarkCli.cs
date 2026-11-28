@@ -17,10 +17,18 @@ internal static class BenchmarkCli
 #endif
         var summaries = BenchmarkSwitcher.FromAssembly(assembly).Run(args.Length == 0 ? ["--filter", "*"] : args).ToArray();
         if (summaries.Length == 0)
-            return args.Any(arg => arg.Split('=', 2)[0] is "--list" or "--info" or "--help" or "-h" or "--version") ? 0 : 1;
+            return args.Any(IsInformationalArgument) ? 0 : 1;
 
         return summaries.Any(s => s.HasCriticalValidationErrors || s.Reports.Any(r => !r.Success || r.ResultStatistics is null))
             ? 1
             : 0;
     }
+
+    // "-h" is deliberately not listed: in BenchmarkDotNet 0.15.x it is --hide (hide columns); help is --help only.
+    private static bool IsInformationalArgument(string arg) =>
+        arg.Split('=', 2)[0] is var name &&
+        (name.Equals("--list", StringComparison.OrdinalIgnoreCase) ||
+         name.Equals("--info", StringComparison.OrdinalIgnoreCase) ||
+         name.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
+         name.Equals("--version", StringComparison.OrdinalIgnoreCase));
 }
