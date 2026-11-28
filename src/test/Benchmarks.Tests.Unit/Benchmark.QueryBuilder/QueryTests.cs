@@ -1,4 +1,4 @@
-﻿using System.Collections.Specialized;
+using System.Collections.Specialized;
 using Benchmarks.QueryBuilder.Services.Query;
 using Bogus;
 
@@ -191,6 +191,14 @@ public sealed class QueryTests
 
         // Assert
         Assert.Equal(expectedQuery, actualQuery);
+    }
+
+    [Fact]
+    public void QueryStringCreate_PreservesUrlWhenQueryExactlyFillsBuffer()
+    {
+        var query = new Dictionary<string, string> { ["a"] = "b" };
+
+        Assert.Equal(DefaultUrl + "?a=b", QueryService.QueryStringCreate(DefaultUrl, query));
     }
 
     /// <summary>

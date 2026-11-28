@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Engines;
@@ -44,7 +44,7 @@ public class SortBenchmarks
         _ids = anotherModels
             .Select(model => model.Id)
             .Union(_models.Select(model => model.Id))
-            .Shuffle()
+            .Randomize()
             .ToArray();
     }
 

@@ -1,4 +1,4 @@
-﻿using System.Buffers;
+using System.Buffers;
 using System.Collections.Specialized;
 using System.Text;
 using Microsoft.AspNetCore.WebUtilities;
@@ -224,11 +224,8 @@ public static class QueryService
                 currentPosition += escapedValue.Length;
             }
 
-            var endIndex = resultSpan.IndexOf('\0');
-
-            return endIndex is -1
-                ? $"{url}{resultSpan}"[..currentPosition]
-                : $"{url}{resultSpan[..(endIndex > currentPosition ? currentPosition : endIndex)]}";
+            // Only the written prefix is initialized; stack and pooled memory need not be zeroed.
+            return $"{url}{resultSpan[..currentPosition]}";
         }
         finally
         {

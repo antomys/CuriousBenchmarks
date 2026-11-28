@@ -1,21 +1,13 @@
-﻿FROM mcr.microsoft.com/dotnet/runtime:8.0 AS base
-USER $APP_UID
-WORKDIR /app
-
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
-ARG BUILD_CONFIGURATION=Release
-WORKDIR /src
-COPY ["src/main/Benchmark.CollectionSize/Benchmark.CollectionSize.csproj", "src/main/Benchmark.CollectionSize/"]
-RUN dotnet restore "src/main/Benchmark.CollectionSize/Benchmark.CollectionSize.csproj"
-COPY . .
-WORKDIR "/src/src/main/Benchmark.CollectionSize"
-RUN dotnet build "Benchmark.CollectionSize.csproj" -c $BUILD_CONFIGURATION -o /app/build
-
-FROM build AS publish
-ARG BUILD_CONFIGURATION=Release
-RUN dotnet publish "Benchmark.CollectionSize.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:UseAppHost=false
-
-FROM base AS final
-WORKDIR /app
-COPY --from=publish /app/publish .
-ENTRYPOINT ["dotnet", "Benchmark.CollectionSize.dll"]
+# BenchmarkDotNet compiles a harness at run time, so keep the SDK and project sources.
+ARG DOTNET_VERSION=10.0
+FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_VERSION}
+ARG DOTNET_VERSION
+ENV TargetFrameworks=net${DOTNET_VERSION}
+WORKDIR /suite
+COPY --chown=app:app Directory.Build.props Directory.Packages.props ./
+COPY --chown=app:app src/main/ src/main/
+WORKDIR /suite/src/main/Benchmarks.CollectionSize
+USER app
+RUN dotnet build -c Release -f "$TargetFrameworks"
+RUN ln -s "bin/Release/$TargetFrameworks/Benchmarks.CollectionSize" benchmark
+ENTRYPOINT ["./benchmark"]

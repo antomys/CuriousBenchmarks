@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Dynamic.Core;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
@@ -12,10 +12,23 @@ namespace Benchmarks.DynamicPredicateParser;
 /// <summary>
 ///     Distinct/GroupBy benchmarks.
 /// </summary>
+[Config(typeof(PackageConfig))]
 [MemoryDiagnoser, CategoriesColumn, AllStatisticsColumn, Orderer(SummaryOrderPolicy.FastestToSlowest),
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), MarkdownExporterAttribute.GitHub, CsvMeasurementsExporter, RPlotExporter, ExcludeFromCodeCoverage]
 public class ParserBenchmarks
 {
+    // PredicateParser 1.0.0 on NuGet is built without optimizations. Benchmark the distributed
+    // binary as-is, and relax BDN's dependency check only for this suite in Release builds.
+    public sealed class PackageConfig : ManualConfig
+    {
+        public PackageConfig()
+        {
+#if !DEBUG
+            Options |= ConfigOptions.DisableOptimizationsValidator;
+#endif
+        }
+    }
+
     private const string Predicate = "Id==\"id\"&&Number==123";
 
     private readonly Consumer _consumer = new();
