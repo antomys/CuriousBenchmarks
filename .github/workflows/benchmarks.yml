@@ -13,6 +13,13 @@ name: Benchmarks
 # It re-ingests on top of the current branch tip and runs check-site before every commit/push attempt,
 # so data that fails validation is never committed. Pushes made with GITHUB_TOKEN never trigger
 # workflows, so the results commit cannot loop; it also carries [skip ci] and only touches docs/data/**.
+#
+# Dependabot updates squash-merged by dependabot-automerge.yml (with GITHUB_TOKEN, which suppresses the
+# push trigger below) are benchmarked through a workflow_dispatch with default inputs sent by that workflow.
+#
+# Data: ingest.mjs only ever ADDS docs/data/sources/<id>.json (immutable source records; replaying the same
+# run attempt with identical content is a no-op, with different content an error) and regenerates the
+# derived files (runs/, index.json, latest.json, trends/).
 
 on:
   push:
@@ -226,8 +233,8 @@ jobs:
           mkdir -p raw
           printf '%s' "$PLAN_JSON" > "$RUNNER_TEMP/plan.json"
           regenerate() {
-            # Derived files are rebuilt from runs/*.json, so re-ingesting on a new tip is safe and the
-            # run keeps its immutable id (keyed by run id + attempt). Never commit data that fails validation.
+            # Adds this attempt's immutable source record (an identical replay is a no-op) and rebuilds the
+            # derived files from sources/*.json, so re-ingesting on a new tip is safe. Never commit data that fails validation.
             node scripts/ingest.mjs --input raw --data docs/data --plan "$RUNNER_TEMP/plan.json" --job "$BENCH_JOB" \
               --sha "$GITHUB_SHA" --timestamp "$TRIGGER_TIME" --quiet
             node scripts/check-site.mjs

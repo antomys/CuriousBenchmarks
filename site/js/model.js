@@ -128,10 +128,14 @@
     return o;
   }
 
+  // Documents already normalized by this module. Kept private (never a property of the data), so a data file
+  // cannot claim to be pre-validated, e.g. with a "_normalized": true member.
+  var normalizedDocs = typeof WeakSet === 'function' ? new WeakSet() : null;
+
   /** Validates a run / latest document and expands its compact row arrays into objects (in place, idempotent). */
   function normalize(doc) {
     if (!isObj(doc) || !Array.isArray(doc.groups)) throw new Error('data file: unexpected format (groups must be an array)');
-    if (doc._normalized) return doc;
+    if (normalizedDocs && normalizedDocs.has(doc)) return doc;
     var issues = doc.issues = [];
     var fields = Array.isArray(doc.fields) && doc.fields.every(function (f) { return typeof f === 'string'; }) ? doc.fields : null;
     if (!fields && doc.groups.some(function (g) { return g && Array.isArray(g.rows) && g.rows.some(Array.isArray); })) throw new Error('data file: fields missing');
@@ -153,7 +157,7 @@
       return { suite: str(f.suite, 80), os: str(f.os, 40), tfm: str(f.tfm, 40), status: str(f.status, 20), stage: str(f.stage, 40), message: str(f.message, 2000) };
     });
     doc.prevRuns = (Array.isArray(doc.prevRuns) ? doc.prevRuns : []).filter(function (p) { return typeof p === 'string' && ID_RE.test(p); });
-    doc._normalized = true;
+    if (normalizedDocs) normalizedDocs.add(doc);
     return doc;
   }
 

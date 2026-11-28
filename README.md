@@ -208,18 +208,21 @@ small changes as noise and check the trend before drawing conclusions.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| [`ci.yml`](.github/workflows/ci.yml) | push / PR to `master` | Builds and runs the unit tests on `ubuntu`, `macos`, `windows` × `net10.0`, `net11.0`; uploads TRX results; Codecov from ubuntu/net11.0. |
+| [`ci.yml`](.github/workflows/ci.yml) | push / PR to `master` | Builds and runs the unit tests on `ubuntu`, `macos`, `windows` × `net10.0`, `net11.0`; uploads TRX results (kept 3 days); Codecov from ubuntu/net11.0 (see [`codecov.yml`](codecov.yml): project coverage may not drop by more than 2 points, patch coverage is informational because benchmark classes are deliberately not unit-tested). |
 | [`benchmarks.yml`](.github/workflows/benchmarks.yml) | push to `master`, weekly (Mon 03:17 UTC), manual | Runs every `src/main/Benchmarks.*` executable with BenchmarkDotNet on the same 3 × 2 matrix, ingests the JSON reports into [`docs/data`](docs/data), commits them to `master` (`[skip ci]`) and redeploys GitHub Pages. Manual runs can pick the job (`dry`/`short`/`medium`), suites, OS and TFM. |
 | [`pages.yml`](.github/workflows/pages.yml) | changes to `site/`, `docs/data/`, `scripts/` | Tests the data scripts, validates and redeploys the dashboard (PRs: validation only). |
-| [`dependabot-automerge.yml`](.github/workflows/dependabot-automerge.yml) | CI / Pages completed for a PR | Squash-merges a Dependabot PR only if every update is semver-patch or semver-minor, every commit is a verified Dependabot commit and all checks on the head SHA succeeded; the merge is pinned to that SHA. It never checks out or runs PR code. |
+| [`dependabot-automerge.yml`](.github/workflows/dependabot-automerge.yml) | CI (`ci.yml`) completed for a PR | Squash-merges a Dependabot PR only if the latest CI run for its head SHA succeeded with all six matrix jobs green, the PR has exactly one verified Dependabot commit whose updates are all semver-patch or semver-minor, and every other check/status (e.g. `codecov/project`) succeeded; the merge is pinned to that SHA. Because a `GITHUB_TOKEN` merge triggers no `push` workflows, it then dispatches `benchmarks.yml` on `master` (default inputs) when the update touches benchmarked code. It never checks out or runs PR code. |
 
 Data flow: each benchmark leg runs BenchmarkDotNet, then [`scripts/verify-bdn.mjs`](scripts/verify-bdn.mjs) fails the leg if no
 `*-report-full-compressed.json` was produced or a case has no statistics; the report plus a small environment manifest is
 uploaded either way (raw output is kept **3 days**, the repository's artifact-retention cap). A read-only `ingest` job runs
-[`scripts/ingest.mjs`](scripts/ingest.mjs) with the planned matrix (legs without an artifact are recorded as *missing*), stores one
-immutable file per workflow run attempt under `docs/data/runs/`, compares every case with the previous run of the same
-BenchmarkDotNet job (flagged only beyond max(5 %, 2 × error); `dry` runs are smoke tests and never a baseline), rebuilds
-`index.json`, `latest.json` and `trends/`, and validates everything with [`scripts/check-site.mjs`](scripts/check-site.mjs).
+[`scripts/ingest.mjs`](scripts/ingest.mjs) with the planned matrix: a leg's identity comes from its artifact name
+(`bdn-<os>-<tfm>-<suite>`) and must be planned, a missing or mismatching manifest makes it a failed leg, and planned legs
+without an artifact are recorded as *missing*. It appends one immutable source record per workflow run attempt under
+`docs/data/sources/` (replaying the same attempt is a no-op if identical and an error otherwise), then regenerates the derived
+`runs/` (comparison with the previous run of the same BenchmarkDotNet job, flagged only beyond max(5 %, 2 × error); `dry` runs
+are smoke tests and never a baseline), `index.json`, `latest.json` and `trends/`, and validates everything with
+[`scripts/check-site.mjs`](scripts/check-site.mjs).
 Only then does the `commit` job — the only job with `contents: write`, and only on `master` with publishing enabled — re-ingest on
 the branch tip, re-validate and push; the Pages artifact is built from that commit and deployed only if its upload succeeded.
 See [`docs/data/README.md`](docs/data/README.md) for the data format, re-runs and `--prune` compaction.
@@ -232,8 +235,9 @@ ruleset's bypass list for `docs/data/**` results commits, or push with a dedicat
 
 Preview the dashboard locally from the repository root with `python -m http.server` (or any static server) and open
 `http://localhost:8000/site/`; on `localhost` only, `?data=<relative path>` points it at another data folder. Validate with
-`node scripts/check-site.mjs` and `node --test scripts/test/ingest.test.mjs`; `node scripts/build-site.mjs --out _site` assembles the
-Pages artifact (it refuses any output directory other than a `_name` folder in the repository root or a temp directory).
+`node scripts/check-site.mjs` and `node --test scripts/test/`; `node scripts/build-site.mjs --out _site` assembles the
+Pages artifact (it refuses any output directory other than a `_name` folder in the canonical repository root or below the
+canonical temp directory, and any path through a symbolic link or junction).
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 

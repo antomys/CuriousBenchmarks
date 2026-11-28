@@ -8,7 +8,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { ingest, parseReport, prune, rebuildAll, loadRunFile } from '../ingest.mjs';
+import { ingest, parseReport, prune, rebuildAll, loadRunFile, migrateLegacy, safeJoin } from '../ingest.mjs';
 import { verifyArtifacts } from '../verify-bdn.mjs';
 import { resolveOut } from '../build-site.mjs';
 
@@ -56,6 +56,13 @@ function newInput(base, name, legs) {
   for (const l of legs) leg(dir, l);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+/** Every file below dir with its content (to prove that nothing changed). */
+function snapDir(dir) {
+  const out = {};
+  (function walk(d) { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else out[path.relative(dir, p)] = fs.readFileSync(p, 'utf8'); } })(dir);
+  return out;
 }
 
 const index = data => JSON.parse(fs.readFileSync(path.join(data, 'index.json'), 'utf8'));
@@ -124,11 +131,16 @@ test('a re-run of an older workflow run is inserted chronologically without rena
   assert.equal(rowOf(data, c.id).v, 'U');
   assert.deepEqual(runFile(data, b.id).prevRuns, [a.id]);
 
-  // Re-ingesting the same (run id, attempt) replaces it in place: same id, no duplicate.
-  const b2 = run(data, newInput(base, 'b2', [{ cases: c1(198) }]), { runId: 200, attempt: 2, ts: '2026-02-02T05:00:00Z' });
-  assert.equal(b2.id, b.id);
+  // Source records are append-only: replaying the same (run id, attempt) with different measurements is refused
+  // and nothing (source, derived files) changes.
+  const sourceB = fs.readFileSync(path.join(data, 'sources', b.id + '.json'), 'utf8');
+  const snapshot = snapDir(data);
+  assert.throws(() => run(data, newInput(base, 'b2', [{ cases: c1(198) }]), { runId: 200, attempt: 2, ts: '2026-02-02T05:00:00Z' }),
+    /already stored as sources\/.+ with DIFFERENT content.*immutable.*--prune/s);
+  assert.equal(fs.readFileSync(path.join(data, 'sources', b.id + '.json'), 'utf8'), sourceB, 'source record untouched');
+  assert.deepEqual(snapDir(data), snapshot, 'no file changed');
   assert.equal(index(data).runs.length, 3);
-  assert.equal(rowOf(data, c.id).prevMean, 198, 'later run re-compared with the replaced data');
+  assert.equal(rowOf(data, c.id).prevMean, 195, 'later run still compared with the original data');
 
   // A newer attempt of run 100 supersedes attempt 1; nothing uses the superseded attempt as baseline.
   const a2 = run(data, newInput(base, 'a2', [{ cases: c1(150) }]), { runId: 100, attempt: 2, ts: '2026-02-01T00:00:00Z' });
@@ -233,6 +245,112 @@ test('rebuild is idempotent', () => {
   assert.equal(snap(), before);
 });
 
+test('replaying an identical (run id, attempt) is a no-op', () => {
+  const base = tmp('replay'); const data = path.join(base, 'data');
+  const plan = { suites: ['Benchmarks.A'], tfms: ['net11.0'], oses: ['ubuntu'], job: 'short' };
+  const a = run(data, newInput(base, 'a', [{ cases: c1(100) }]), { runId: 7, ts: '2026-07-10T00:00:00Z', plan });
+  const before = snapDir(data);
+  // same artifacts, downloaded again (e.g. the commit job re-ingesting on a new branch tip)
+  const again = run(data, newInput(base, 'a-again', [{ cases: c1(100) }]), { runId: 7, ts: '2026-07-10T00:00:00Z', plan });
+  assert.equal(again.id, a.id);
+  assert.equal(again.replay, true);
+  assert.deepEqual(snapDir(data), before, 'no file changed');
+  assert.equal(index(data).runs.length, 1);
+  assert.match(checkSite(data), /site and data OK/);
+});
+
+test('derived files are regenerated, source records never rewritten; legacy data is migrated', () => {
+  const base = tmp('derived'); const data = path.join(base, 'data');
+  const a = run(data, newInput(base, 'a', [{ cases: c1(100) }]), { runId: 1, ts: '2026-08-01T00:00:00Z' });
+  const srcA = fs.readFileSync(path.join(data, 'sources', a.id + '.json'), 'utf8');
+  const src = JSON.parse(srcA);
+  assert.equal(src.prevRuns, undefined, 'no comparison data in the source record');
+  assert.equal(src.superseded, undefined);
+  assert.deepEqual(src.fields, ['type', 'method', 'params', 'mean', 'error', 'stddev', 'median', 'alloc', 'gen0', 'gen1', 'gen2']);
+  const runA = fs.readFileSync(path.join(data, 'runs', a.id + '.json'), 'utf8');
+  // a newer attempt supersedes run 1: the derived file changes, the source record does not
+  const a2 = run(data, newInput(base, 'a2', [{ cases: c1(90) }]), { runId: 1, attempt: 2, ts: '2026-08-01T00:00:00Z' });
+  assert.equal(fs.readFileSync(path.join(data, 'sources', a.id + '.json'), 'utf8'), srcA);
+  assert.notEqual(fs.readFileSync(path.join(data, 'runs', a.id + '.json'), 'utf8'), runA);
+  assert.equal(runFile(data, a.id).superseded, a2.id);
+  // a derived file without a source is refused (never silently deleted) until it is migrated
+  const legacy = path.join(base, 'legacy'); fs.mkdirSync(path.join(legacy, 'runs'), { recursive: true });
+  fs.copyFileSync(path.join(data, 'runs', a2.id + '.json'), path.join(legacy, 'runs', a2.id + '.json'));
+  assert.throws(() => rebuildAll(legacy), /without a source record.*--migrate-legacy/);
+  const m = migrateLegacy(legacy, { now: '2026-01-01T00:00:00.000Z' });
+  assert.deepEqual(m.migrated, [a2.id]);
+  assert.equal(fs.readFileSync(path.join(legacy, 'sources', a2.id + '.json'), 'utf8'), fs.readFileSync(path.join(data, 'sources', a2.id + '.json'), 'utf8'));
+  assert.match(checkSite(legacy), /site and data OK/);
+  // check-site detects a source record that disagrees with its derived run file
+  const f = path.join(data, 'sources', a2.id + '.json');
+  fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(',90,', ',91,'));
+  assert.throws(() => checkSite(data), /does not match its source record/);
+});
+
+test('leg identity comes from the artifact name and the plan; bad manifests become failed legs', () => {
+  const base = tmp('identity'); const data = path.join(base, 'data');
+  const input = newInput(base, 'in', [
+    { suite: 'Benchmarks.A', tfm: 'net10.0', cases: c1(100) },
+    { suite: 'Benchmarks.A', tfm: 'net11.0', cases: c1(100) },
+    { suite: 'Benchmarks.B', tfm: 'net10.0', cases: c1(100) },
+    { suite: 'Benchmarks.B', tfm: 'net11.0', cases: c1(100) },
+    { suite: 'Benchmarks.C', tfm: 'net11.0', cases: c1(100) }, // not planned
+  ]);
+  // malformed manifest (not JSON)
+  fs.writeFileSync(path.join(input, 'bdn-ubuntu-net11.0-Benchmarks.A', 'manifest.json'), '{ not json');
+  // manifest that claims another identity (its suite would otherwise become a path)
+  fs.writeFileSync(path.join(input, 'bdn-ubuntu-net10.0-Benchmarks.B', 'manifest.json'),
+    JSON.stringify({ suite: '../../evil', os: 'ubuntu', tfm: 'net10.0', job: 'short', status: { build: 'success', bench: 'success', verify: 'success' } }));
+  // manifest with a job other than the planned one
+  fs.writeFileSync(path.join(input, 'bdn-ubuntu-net11.0-Benchmarks.B', 'manifest.json'),
+    JSON.stringify({ suite: 'Benchmarks.B', os: 'ubuntu', tfm: 'net11.0', job: 'medium', status: { build: 'success', bench: 'success', verify: 'success' } }));
+  // unparsable / unsafe directory names and stray files
+  fs.mkdirSync(path.join(input, 'bdn-ubuntu-net11.0-Bench..marks'), { recursive: true });
+  fs.mkdirSync(path.join(input, 'bdn-ubuntu-net11.0-Bench$x'), { recursive: true });
+  fs.mkdirSync(path.join(input, 'something-else'), { recursive: true });
+  const plan = { suites: ['Benchmarks.A', 'Benchmarks.B'], tfms: ['net10.0', 'net11.0'], oses: ['ubuntu'], job: 'short' };
+  const res = run(data, input, { runId: 20, ts: '2026-09-01T00:00:00Z', plan });
+  assert.equal(res.counts.legs, 4, 'only planned legs are stored');
+  assert.deepEqual(res.rejected.map(r => r.name).sort(), ['bdn-ubuntu-net11.0-Bench$x', 'bdn-ubuntu-net11.0-Bench..marks', 'bdn-ubuntu-net11.0-Benchmarks.C', 'something-else']);
+  assert.match(res.rejected.find(r => r.name.endsWith('Benchmarks.C')).reason, /not in the planned matrix/);
+  const r = runFile(data, res.id);
+  const inv = r.failures.filter(f => f.stage === 'invalid-manifest').map(f => f.suite + '/' + f.tfm).sort();
+  assert.deepEqual(inv, ['Benchmarks.A/net11.0', 'Benchmarks.B/net10.0', 'Benchmarks.B/net11.0']);
+  assert.match(r.failures.find(f => f.suite === 'Benchmarks.B' && f.tfm === 'net10.0').message, /suite "\.\.\/\.\.\/evil" does not match/);
+  for (const g of r.groups) if (!(g.suite === 'Benchmarks.A' && g.tfm === 'net10.0')) { assert.equal(g.status, 'failed'); assert.equal(g.rows.length, 0, 'reports of an untrusted leg are ignored'); }
+  assert.deepEqual(r.groups.map(g => g.suite).sort(), ['Benchmarks.A', 'Benchmarks.A', 'Benchmarks.B', 'Benchmarks.B']);
+  assert.ok(!fs.existsSync(path.join(base, 'evil.json')) && !fs.existsSync(path.join(data, 'trends', 'Benchmarks.C.json')));
+  assert.deepEqual(fs.readdirSync(path.join(data, 'trends')).sort(), ['Benchmarks.A.json', 'Benchmarks.B.json']);
+  assert.match(checkSite(data), /site and data OK/);
+
+  // without a plan, a leg still needs a valid artifact name; a manifest missing entirely is a failed leg
+  const in2 = path.join(base, 'in2'); fs.mkdirSync(path.join(in2, 'bdn-macos-net10.0-Benchmarks.D', 'results'), { recursive: true });
+  const r2 = run(data, in2, { runId: 21, ts: '2026-09-02T00:00:00Z' });
+  const f2 = runFile(data, r2.id).failures;
+  assert.deepEqual(f2.map(f => [f.suite, f.os, f.tfm, f.stage]), [['Benchmarks.D', 'macos', 'net10.0', 'invalid-manifest']]);
+  assert.match(f2[0].message, /manifest\.json is missing/);
+});
+
+test('output paths are constrained to the data directory', () => {
+  const base = tmp('paths'); const data = path.join(base, 'data');
+  const empty = path.join(base, 'empty'); fs.mkdirSync(empty);
+  for (const suite of ['../evil', 'Benchmarks/../../evil', 'Benchmarks.A\\..\\x', '.hidden', 'a..b', 'C:x']) {
+    assert.throws(() => run(data, empty, { runId: 30, ts: '2026-10-01T00:00:00Z', plan: { suites: [suite], tfms: ['net11.0'], oses: ['ubuntu'], job: 'short' } }), /invalid leg identity/, suite);
+  }
+  assert.throws(() => run(data, empty, { runId: 30, ts: '2026-10-01T00:00:00Z', plan: { suites: ['Benchmarks.A'], tfms: ['../x'], oses: ['ubuntu'], job: 'short' } }), /invalid leg identity/);
+  assert.throws(() => run(data, empty, { runId: 30, ts: '2026-10-01T00:00:00Z', plan: { suites: ['Benchmarks.A'], tfms: ['net11.0'], oses: ['../ubuntu'], job: 'short' } }), /invalid leg identity/);
+  // a hand-made source record with an unsafe suite is refused before anything is written
+  const ok = run(data, newInput(base, 'ok', [{ cases: c1(100) }]), { runId: 31, ts: '2026-10-02T00:00:00Z' });
+  const bad = JSON.parse(fs.readFileSync(path.join(data, 'sources', ok.id + '.json'), 'utf8'));
+  bad.id = '20261003T000000Z_bad0000'; bad.groups[0].suite = '../../evil';
+  fs.writeFileSync(path.join(data, 'sources', bad.id + '.json'), JSON.stringify(bad));
+  assert.throws(() => rebuildAll(data), /invalid leg identity/);
+  assert.ok(!fs.existsSync(path.join(base, 'evil.json')));
+  assert.equal(safeJoin(data, 'trends', 'Benchmarks.A.json'), path.join(path.resolve(data), 'trends', 'Benchmarks.A.json'));
+  for (const p of ['..', '../x', path.parse(data).root]) assert.throws(() => safeJoin(data, p), /outside/, p);
+  assert.throws(() => safeJoin(data, ''), /outside/);
+});
+
 test('verify-bdn fails on missing reports and on cases without statistics', () => {
   const base = tmp('verify');
   assert.equal(verifyArtifacts(path.join(base, 'none')).ok, false);
@@ -249,9 +367,34 @@ test('build-site --out fails closed', () => {
   for (const bad of ['.', '..', 'site', 'docs', 'docs/data', 'src', '_site/../site', 'foo', path.parse(ROOT).root]) {
     assert.throws(() => resolveOut(bad), /refusing/, bad);
   }
-  assert.equal(resolveOut('_site'), path.join(ROOT, '_site'));
-  assert.ok(resolveOut(path.join(os.tmpdir(), 'cb-site-test')).startsWith(path.resolve(os.tmpdir())));
+  const realRoot = fs.realpathSync.native(ROOT);
+  const realTmp = fs.realpathSync.native(os.tmpdir());
+  assert.equal(resolveOut('_site'), path.join(realRoot, '_site'));
+  assert.equal(resolveOut(path.join(os.tmpdir(), 'cb-site-test')), path.join(realTmp, 'cb-site-test'));
   assert.throws(() => resolveOut(os.tmpdir()), /refusing/);
+  assert.throws(() => resolveOut(path.join(os.tmpdir(), '..')), /refusing/);
+});
+
+test('build-site --out refuses symbolic links and junctions below the temp directory', () => {
+  const base = tmp('junction');
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  // a junction under temp pointing at the repository root: lexically "under temp", canonically <repo>/_x
+  const toRepo = path.join(base, 'to-repo');
+  fs.symlinkSync(ROOT, toRepo, type);
+  assert.throws(() => resolveOut(path.join(toRepo, '_x')), /symbolic link or junction/);
+  assert.throws(() => resolveOut(path.join(toRepo, 'site')), /refusing/);
+  // a junction under temp pointing at another temp directory: still refused (no link below the base)
+  const other = tmp('junction-target');
+  const toTmp = path.join(base, 'to-tmp');
+  fs.symlinkSync(other, toTmp, type);
+  assert.throws(() => resolveOut(path.join(toTmp, 'out')), /symbolic link or junction/);
+  assert.throws(() => resolveOut(toTmp), /symbolic link or junction/);
+  // a link that is the output directory itself, or a deeper ancestor, is refused too
+  fs.mkdirSync(path.join(base, 'real', 'deep'), { recursive: true });
+  const mid = path.join(base, 'mid'); fs.symlinkSync(path.join(base, 'real'), mid, type);
+  assert.throws(() => resolveOut(path.join(mid, 'deep', 'out')), /symbolic link or junction/);
+  // a plain directory next to them is accepted
+  assert.equal(resolveOut(path.join(base, 'plain', 'out')), path.join(fs.realpathSync.native(base), 'plain', 'out'));
 });
 
 test('dashboard validation rejects unsafe values', () => {
@@ -282,4 +425,10 @@ test('dashboard validation rejects unsafe values', () => {
   const latest = M.normalize({ fields: [], groups: [{ suite: 'Benchmarks.A', os: 'ubuntu', tfm: 'net11.0', timestamp: '<img src=x-evil onerror=window.__xss=1>', rows: [] }] });
   assert.equal(latest.groups[0].timestamp, null);
   assert.equal(latest.issues.length, 1);
+  // a data-supplied "_normalized" flag does not skip validation
+  const forged = M.normalize({ _normalized: true, fields: ['type', 'method', 'params', 'mean', 'v'], groups: [{ suite: '../x', os: 'ubuntu', tfm: 'net11.0', rows: [] }, { suite: 'Benchmarks.A', os: 'ubuntu', tfm: 'net11.0', rows: [['T', 'M', '', '<b>', 'Z']] }] });
+  assert.equal(forged.groups.length, 1);
+  assert.equal(forged.groups[0].rows[0].mean, null);
+  assert.equal(forged.groups[0].rows[0].v, 'X');
+  assert.equal(M.normalize(forged), forged, 'normalizing twice is idempotent');
 });

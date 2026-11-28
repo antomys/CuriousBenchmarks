@@ -1,6 +1,6 @@
 {
  "schema": 2,
- "updated": "2026-11-28T20:01:18.078Z",
+ "updated": "2026-11-28T20:18:54.995Z",
  "latest": "20261128T185500Z_321c696",
  "suites": [
   "Benchmarks.CollectionSize",

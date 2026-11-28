@@ -85,7 +85,8 @@ jobs:
           name: test-results-${{ matrix.os }}-${{ matrix.tfm }}
           path: TestResults/**/*.trx
           if-no-files-found: warn
-          retention-days: 14
+          # Test logs are only needed to diagnose a failing run; the repository caps retention at 3 days anyway.
+          retention-days: 3
 
       - name: Upload coverage to Codecov
         if: ${{ env.COVERAGE == 'true' && !cancelled() }}

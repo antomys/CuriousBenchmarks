@@ -3,6 +3,8 @@
 //  * JavaScript syntax of site/js/*.js (node --check)
 //  * local <script>/<link> references in site/index.html exist; SRI hashes match
 //  * index.json / latest.json / runs/*.json / trends/*.json are consistent
+//  * sources/*.json (immutable source records) and runs/*.json (derived) describe exactly the same runs and
+//    every derived run file carries exactly the measurements of its source record
 //  * site/js/model.js runs over the real data (the same validation and code paths the dashboard uses)
 //  * suites whose legs all failed (or that only have smoke-test runs) may have empty trends
 // Usage: node scripts/check-site.mjs [--data docs/data]
@@ -14,6 +16,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { sourceOfDerived, canonicalJson, SOURCE_FIELDS } from './ingest.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -75,6 +78,9 @@ if (!fs.existsSync(path.join(DATA, 'index.json'))) {
     const runDir = path.join(DATA, 'runs');
     const files = fs.existsSync(runDir) ? fs.readdirSync(runDir).filter(f => f.endsWith('.json')) : [];
     for (const f of files) if (!byId.has(f.replace(/\.json$/, ''))) err('runs/' + f + ' is not listed in index.json (run ingest.mjs --rebuild)');
+    const srcDir = path.join(DATA, 'sources');
+    const sources = fs.existsSync(srcDir) ? fs.readdirSync(srcDir).filter(f => f.endsWith('.json')) : [];
+    for (const f of sources) if (!byId.has(f.replace(/\.json$/, ''))) err('sources/' + f + ' is not listed in index.json (run ingest.mjs --rebuild)');
     const attempts = new Map();
     let prev = null;
     for (const r of runs) {
@@ -91,6 +97,14 @@ if (!fs.existsSync(path.join(DATA, 'index.json'))) {
       const run = readJson(r.file);
       if (!run) continue;
       if (run.id !== r.id) err(r.file + ': id mismatch');
+      const src = readJson('sources/' + r.id + '.json');
+      if (src) {
+        if (src.id !== r.id) err('sources/' + r.id + '.json: id mismatch');
+        if (JSON.stringify(src.fields) !== JSON.stringify(SOURCE_FIELDS)) err('sources/' + r.id + '.json: unexpected fields (comparison data does not belong in a source record)');
+        for (const k of ['prevRuns', 'superseded']) if (k in src) err('sources/' + r.id + '.json: contains derived field ' + k);
+        try { if (canonicalJson(sourceOfDerived(run)) !== canonicalJson(src)) err(r.file + ' does not match its source record sources/' + r.id + '.json (run ingest.mjs --rebuild)'); }
+        catch (e) { err(r.file + ': ' + e.message); }
+      }
       if (!Array.isArray(run.fields) || !Array.isArray(run.groups)) { err(r.file + ': fields/groups missing'); continue; }
       for (const g of run.groups) {
         for (const k of ['suite', 'os', 'tfm', 'rows']) if (g[k] === undefined) err(r.file + ': group missing ' + k);
