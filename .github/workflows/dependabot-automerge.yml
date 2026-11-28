@@ -1,0 +1,46 @@
+name: Dependabot auto-merge
+
+# Approves Dependabot PRs and enables GitHub auto-merge (squash) for patch/minor updates.
+# The PR merges only after required status checks pass. Major updates are left for review.
+# Requires: Settings > General > "Allow auto-merge", and (for the approval step)
+# Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+
+on:
+  pull_request:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'antomys/CuriousBenchmarks' }}
+    steps:
+      - name: Fetch Dependabot metadata
+        id: meta
+        uses: dependabot/fetch-metadata@v3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Approve
+        if: ${{ steps.meta.outputs.update-type != 'version-update:semver-major' }}
+        continue-on-error: true
+        run: gh pr review --approve "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Enable auto-merge (squash)
+        if: ${{ steps.meta.outputs.update-type != 'version-update:semver-major' }}
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Note major update
+        if: ${{ steps.meta.outputs.update-type == 'version-update:semver-major' }}
+        env:
+          DEPS: ${{ steps.meta.outputs.dependency-names }}
+        run: echo "::notice::Major update of $DEPS - review manually."

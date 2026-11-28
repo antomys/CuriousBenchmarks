@@ -18,7 +18,9 @@
 [![LinkedIn][linkedin-shield]][linkedin-url]
 
 ![GitHub last commit](https://img.shields.io/github/last-commit/antomys/CuriousBenchmarks.svg)
-[![.NET Core](https://github.com/antomys/CuriousBenchmarks/actions/workflows/dotnet-ci.yml/badge.svg?branch=master)](https://github.com/antomys/CuriousBenchmarks/actions/workflows/dotnet-ci.yml)
+[![CI](https://github.com/antomys/CuriousBenchmarks/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/antomys/CuriousBenchmarks/actions/workflows/ci.yml)
+[![Benchmarks](https://github.com/antomys/CuriousBenchmarks/actions/workflows/benchmarks.yml/badge.svg?branch=master)](https://github.com/antomys/CuriousBenchmarks/actions/workflows/benchmarks.yml)
+[![Results](https://img.shields.io/badge/results-GitHub%20Pages-4b2bb8)](https://antomys.github.io/CuriousBenchmarks/)
 [![codecov](https://codecov.io/gh/antomys/CuriousBenchmarks/branch/master/graph/badge.svg?token=8L4HN9FAIV)](https://app.codecov.io/gh/antomys/CuriousBenchmarks)
 
 <!-- PROJECT LOGO -->
@@ -33,10 +35,10 @@
   <p align="center">
     A repository housing targeted investigations and performance analyses of various .NET development approaches, offering developers insights into optimization techniques and architectural decisions.
     <br />
-    <a href="https://antomys.github.io/CuriousBenchmarks"><strong>Explore the docs (Work in progress)»</strong></a>
+    <a href="https://antomys.github.io/CuriousBenchmarks/"><strong>Explore the benchmark results »</strong></a>
     <br />
     <br />
-    <a href="https://antomys.github.io/CuriousBenchmarks">View Documentation (Work in Progress)</a>
+    <a href="https://antomys.github.io/CuriousBenchmarks/">Results dashboard</a>
     ·
     <a href="https://github.com/antomys/CuriousBenchmarks/issues/new?labels=bug&template=bug-report---.md">Report Bug</a>
     ·
@@ -62,6 +64,8 @@
         <li><a href="#installation">Installation</a></li>
       </ul>
     </li>
+    <li><a href="#results">Results</a></li>
+    <li><a href="#ci--results">CI &amp; results</a></li>
     <li><a href="#usage">Usage</a></li>
     <li><a href="#roadmap">Roadmap</a></li>
     <li><a href="#contributing">Contributing</a></li>
@@ -192,6 +196,32 @@ A curated collection of in-depth studies exploring various .NET development appr
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
+<!-- RESULTS -->
+## Results
+
+Up-to-date results for every benchmark live on the dashboard: **[antomys.github.io/CuriousBenchmarks](https://antomys.github.io/CuriousBenchmarks/)**.
+It shows the latest run, what got slower or faster since the previous run, .NET 10 vs .NET 11, Ubuntu vs Windows vs macOS,
+and the history of any single benchmark. Lower is better everywhere; numbers come from shared GitHub-hosted runners, so treat
+small changes as noise and check the trend before drawing conclusions.
+
+## CI & results
+
+| Workflow | Trigger | What it does |
+|---|---|---|
+| [`ci.yml`](.github/workflows/ci.yml) | push / PR to `master` | Builds and runs the unit tests on `ubuntu`, `macos`, `windows` × `net10.0`, `net11.0`; uploads TRX results; Codecov from ubuntu/net11.0. |
+| [`benchmarks.yml`](.github/workflows/benchmarks.yml) | push to `master`, weekly (Mon 03:17 UTC), manual | Runs every `src/main/Benchmarks.*` executable with BenchmarkDotNet on the same 3 × 2 matrix, ingests the JSON reports into [`docs/data`](docs/data), commits them to `master` (`[skip ci]`) and redeploys GitHub Pages. Manual runs can pick the job (`dry`/`short`/`medium`), suites, OS and TFM. |
+| [`pages.yml`](.github/workflows/pages.yml) | changes to `site/`, `docs/data/`, `scripts/` | Validates and redeploys the dashboard (PRs: validation only). |
+
+Data flow: each benchmark leg uploads BenchmarkDotNet's `*-report-full-compressed.json` plus a small environment manifest as an
+artifact (raw output kept 30 days) → [`scripts/ingest.mjs`](scripts/ingest.mjs) normalizes it into one compact file per run
+under `docs/data/runs/`, compares every case with the previous run (flagged only beyond max(5 %, 2 × error)) and rebuilds
+`index.json`, `latest.json` and `trends/` → the static site in [`site/`](site) renders it. See [`docs/data/README.md`](docs/data/README.md).
+
+Preview the dashboard locally from the repository root with `python -m http.server` (or any static server) and open
+`http://localhost:8000/site/`; validate with `node scripts/check-site.mjs`.
+
+<p align="right">(<a href="#readme-top">back to top</a>)</p>
+
 <!-- GETTING STARTED -->
 ## Getting Started
 
@@ -294,4 +324,4 @@ Project Link: [https://github.com/antomys/CuriousBenchmarks](https://github.com/
 [license-url]: https://github.com/antomys/CuriousBenchmarks/blob/master/LICENSE.txt
 [linkedin-shield]: https://img.shields.io/badge/-LinkedIn-black.svg?style=for-the-badge&logo=linkedin&colorB=555
 [linkedin-url]: https://www.linkedin.com/in/ihor-volokhovych-23875217a/
-[.NET]: https://img.shields.io/badge/-.NET%209.0-blueviolet
+[.NET]: https://img.shields.io/badge/-.NET%2010%20%7C%2011-blueviolet

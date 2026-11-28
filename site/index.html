@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Curious Benchmarks results</title>
+  <meta name="description" content="BenchmarkDotNet results of the Curious Benchmarks experiments on .NET 10 and .NET 11 across Ubuntu, Windows and macOS.">
+  <link rel="icon" type="image/png" href="img/icon.png">
+  <link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#/"><img src="img/icon.png" alt="" width="28" height="28"> <span>Curious Benchmarks</span></a>
+      <nav class="primary" aria-label="Main">
+        <ul>
+          <li><a href="#/">Overview</a></li>
+          <li><a href="#/suite">Suites</a></li>
+          <li><a href="#/tfm">.NET 10 vs 11</a></li>
+          <li><a href="#/os">Platforms</a></li>
+          <li><a href="#/trends">Trends</a></li>
+          <li><a href="#/changes">Changes</a></li>
+          <li><a href="#/about">About</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+  <div id="banner" class="banner" role="status" hidden></div>
+  <main id="main" class="wrap" tabindex="-1" aria-live="polite">
+    <p>Loading results…</p>
+    <noscript><p>This dashboard needs JavaScript. The raw data is in <a href="https://github.com/antomys/CuriousBenchmarks/tree/master/docs/data">docs/data</a>.</p></noscript>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>Measured with <a href="https://benchmarkdotnet.org/">BenchmarkDotNet</a> on GitHub-hosted runners ·
+        <a href="https://github.com/antomys/CuriousBenchmarks">Source on GitHub</a> ·
+        <a href="https://github.com/antomys/CuriousBenchmarks/actions/workflows/benchmarks.yml">Benchmark workflow</a> ·
+        Charts by <a href="https://www.chartjs.org/">Chart.js</a> 4.6.2</p>
+    </div>
+  </footer>
+  <script src="vendor/chart.umd.min.js" integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"></script>
+  <script src="js/model.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

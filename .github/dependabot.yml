@@ -1,27 +1,61 @@
-﻿# Please see the documentation for all configuration options:
-# https://help.github.com/github/administering-a-repository/configuration-options-for-dependency-updates
+# Dependabot configuration
+# https://docs.github.com/code-security/dependabot/working-with-dependabot/dependabot-options-reference
 
 version: 2
 updates:
-  # NuGet (/*.csproj)
+  # NuGet - versions are centrally managed in /Directory.Packages.props.
   - package-ecosystem: nuget
     directory: '/'
     schedule:
       interval: weekly
+      day: monday
       time: '08:00'
       timezone: Europe/Kyiv
+    open-pull-requests-limit: 10
     labels:
       - 'dependabot:robot:'
     commit-message:
       prefix: fix
       prefix-development: chore
       include: scope
+    groups:
+      # The first matching group wins. Updates that match no group (e.g. majors of
+      # serializers) still arrive as individual PRs so they can be reviewed one by one.
+      benchmarkdotnet:
+        patterns: ['BenchmarkDotNet*']
+      test-tooling:
+        patterns:
+          - 'Microsoft.NET.Test.Sdk'
+          - 'xunit*'
+          - 'coverlet*'
+          - 'FluentAssertions*'
+          - 'Bogus'
+      serializers:
+        patterns:
+          - 'Alexinea.ZeroFormatter*'
+          - 'Google.FlatBuffers'
+          - 'Jil'
+          - 'JsonSrcGen'
+          - 'MemoryPack*'
+          - 'MessagePack*'
+          - 'msgpack.light'
+          - 'NetJSON'
+          - 'Newtonsoft.Json*'
+          - 'protobuf-net*'
+          - 'ServiceStack.Text'
+          - 'SpanJson'
+          - 'Utf8Json'
+        update-types: [minor, patch]
+      everything-else-minor-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
 
-  # GitHub Actions (/.github/workflows/*.yml)
+  # GitHub Actions - one grouped PR per week.
   - package-ecosystem: github-actions
     directory: '/'
     schedule:
       interval: weekly
+      day: monday
       time: '08:00'
       timezone: Europe/Kyiv
     labels:
@@ -30,3 +64,6 @@ updates:
       prefix: fix
       prefix-development: chore
       include: scope
+    groups:
+      github-actions:
+        patterns: ['*']

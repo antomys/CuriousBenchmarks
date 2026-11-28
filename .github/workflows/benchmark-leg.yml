@@ -1,0 +1,86 @@
+name: Benchmark leg (reusable)
+
+# Called by benchmarks.yml once per OS. Runs one matrix of suite x tfm on a single runner
+# type and uploads, per leg, the raw BenchmarkDotNet artifacts plus manifest.json.
+
+on:
+  workflow_call:
+    inputs:
+      runner: { type: string, required: true, description: 'runs-on label, e.g. ubuntu-latest' }
+      os-label: { type: string, required: true, description: 'short OS name stored with results' }
+      suites: { type: string, required: true, description: 'JSON array of project names' }
+      tfms: { type: string, required: true, description: 'JSON array of target frameworks' }
+      job: { type: string, required: false, default: short }
+      max-parallel: { type: number, required: false, default: 4 }
+      timeout-minutes: { type: number, required: false, default: 240 }
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: ${{ inputs.os-label }} · ${{ matrix.tfm }} · ${{ matrix.suite }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        suite: ${{ fromJSON(inputs.suites) }}
+        tfm: ${{ fromJSON(inputs.tfms) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 'true'
+      ARTIFACTS: ${{ github.workspace }}/bdn-artifacts
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup .NET 10 + 11
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+          global-json-file: global.json
+
+      - name: Build
+        id: build
+        run: dotnet build "src/main/${{ matrix.suite }}" -c Release -f "${{ matrix.tfm }}"
+
+      - name: Run benchmarks (${{ inputs.job }})
+        id: bench
+        continue-on-error: true
+        run: |
+          dotnet run -c Release -f "${{ matrix.tfm }}" --no-build --project "src/main/${{ matrix.suite }}" -- \
+            --filter '*' --job "${{ inputs.job }}" --exporters json --artifacts "$ARTIFACTS"
+
+      - name: Write environment manifest
+        if: ${{ always() }}
+        run: |
+          node scripts/env-manifest.mjs --out "$ARTIFACTS/manifest.json" \
+            --suite "${{ matrix.suite }}" --os "${{ inputs.os-label }}" --runner "${{ inputs.runner }}" \
+            --tfm "${{ matrix.tfm }}" --job "${{ inputs.job }}" \
+            --build-status "${{ steps.build.outcome }}" --bench-status "${{ steps.bench.outcome }}"
+
+      - name: Upload raw results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: bdn-${{ inputs.os-label }}-${{ matrix.tfm }}-${{ matrix.suite }}
+          path: |
+            ${{ env.ARTIFACTS }}/manifest.json
+            ${{ env.ARTIFACTS }}/results/*-report-full-compressed.json
+            ${{ env.ARTIFACTS }}/results/*-report-github.md
+            ${{ env.ARTIFACTS }}/*.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Fail leg if the benchmark run failed
+        if: ${{ steps.bench.outcome == 'failure' }}
+        run: |
+          echo '::error::BenchmarkDotNet exited with an error; partial results (if any) were uploaded.'
+          exit 1
