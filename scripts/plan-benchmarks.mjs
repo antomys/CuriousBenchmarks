@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ALL_OS = ['ubuntu-latest', 'macos-latest', 'windows-latest'];
-const ALL_TFMS = ['net10.0', 'net11.0'];
+export const ALL_TFMS = ['net10.0', 'net11.0'];
 const JOBS = ['dry', 'short', 'medium'];
 
 function parseArgs(argv) {

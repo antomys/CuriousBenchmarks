@@ -1,0 +1,81 @@
+name: Benchmark triggers
+
+# Poll cheaply; start expensive legs only when a covered runtime lacks real measurements.
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Report coverage without dispatching benchmarks or creating issues'
+        type: boolean
+        default: false
+
+permissions: {}
+concurrency:
+  group: benchmark-release-check
+  cancel-in-progress: false
+
+jobs:
+  dotnet-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write # list runs and dispatch benchmarks.yml
+    outputs:
+      new_channels: ${{ steps.check.outputs.new_channels }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+      - name: Compare released and measured runtimes
+        id: check
+        run: node scripts/check-dotnet-releases.mjs --data docs/data
+      - name: Dispatch benchmarks on master unless already running
+        if: ${{ steps.check.outputs.dispatch == 'true' && !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          workflow="repos/$GITHUB_REPOSITORY/actions/workflows/benchmarks.yml"
+          for status in queued in_progress; do
+            count=$(gh api "$workflow/runs?branch=master&status=$status&per_page=1" --jq '.total_count')
+            if (( count > 0 )); then echo "Already $status on master; skipping dispatch."; exit 0; fi
+          done
+          # Default inputs: run both TFMs at the same SHA for the runtime comparison page.
+          gh api -X POST "$workflow/dispatches" -f ref=master
+
+  new-dotnet-channel:
+    needs: dotnet-release
+    if: ${{ !cancelled() && needs.dotnet-release.outputs.new_channels != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Track uncovered GA channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNELS: ${{ needs.dotnet-release.outputs.new_channels }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          IFS=, read -ra channels <<<"$CHANNELS"
+          for channel in "${channels[@]}"; do
+            [[ "$channel" =~ ^[0-9]+\.[0-9]+$ ]] || exit 1
+            title="Add .NET $channel to the benchmark matrix"
+            if [[ "$DRY_RUN" == true ]]; then echo "Dry run: would check for '$title'."; continue; fi
+            # Compare exact titles, excluding pull requests. Don't create on an API failure.
+            existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" |
+              jq -r --arg title "$title" '.[] | select(.pull_request == null and .title == $title) | .number')
+            if [[ -n "$existing" ]]; then echo "Already tracked: $title"; continue; fi
+            gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body=".NET $channel is now supported. Update:
+          - TFMs in Directory.Build.props and the suite csproj files.
+          - ALL_TFMS in scripts/plan-benchmarks.mjs.
+          - TFM_ORDER and labels in site/js/model.js.
+          - setup-dotnet versions, CI matrix and expected CI jobs in dependabot-automerge.yml.
+          - tfms input options in benchmarks.yml.
+          - SDK selection in global.json."
+          done

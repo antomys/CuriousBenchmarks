@@ -14,8 +14,9 @@ name: Benchmarks
 # so data that fails validation is never committed. Pushes made with GITHUB_TOKEN never trigger
 # workflows, so the results commit cannot loop; it also carries [skip ci] and only touches docs/data/**.
 #
-# Dependabot updates squash-merged by dependabot-automerge.yml (with GITHUB_TOKEN, which suppresses the
-# push trigger below) are benchmarked through a workflow_dispatch with default inputs sent by that workflow.
+# Code pushes to master and manual dispatches run benchmarks. Dependabot auto-merges suppress the push
+# event, so dependabot-automerge.yml dispatches the affected suites. A new covered .NET runtime detected
+# by benchmark-triggers.yml dispatches the full matrix so both TFMs are measured at the same commit.
 #
 # Data: ingest.mjs only ever ADDS docs/data/sources/<id>.json (immutable source records; replaying the same
 # run attempt with identical content is a no-op, with different content an error) and regenerates the
@@ -34,8 +35,7 @@ on:
       - '.github/workflows/ci.yml'
       - '.github/workflows/pages.yml'
       - '.github/workflows/dependabot-automerge.yml'
-  schedule:
-    - cron: '17 3 * * 1' # weekly, Monday 03:17 UTC
+      - '.github/workflows/benchmark-triggers.yml'
   workflow_dispatch:
     inputs:
       job:

@@ -1,7 +1,7 @@
 name: Dependabot auto-merge
 
 # Squash-merges Dependabot patch/minor updates after CI passed on the PR's exact head commit, then
-# benchmarks the merged result.
+# benchmarks the suites that use the updated packages.
 #
 # Why workflow_run and not pull_request + "gh pr merge --auto": master has no required status checks
 # and the repository does not allow auto-merge, so --auto would either fail or merge immediately
@@ -27,21 +27,20 @@ name: Dependabot auto-merge
 #   * the merge itself is pinned to that SHA (REST "sha" parameter, the equivalent of
 #     "gh pr merge --match-head-commit"), so a push after the checks ran makes GitHub reject it.
 # The changed-file list (used only to decide whether to benchmark) is fetched completely and checked against
-# the PR's changed_files count; if it cannot be retrieved or looks incomplete, the merged update is
-# benchmarked anyway.
+# the PR's changed_files count; if incomplete, run all suites unless all updated dependencies are Actions.
 #
 # A merge made with GITHUB_TOKEN does not trigger "push" workflows, so the merged dependency update would
-# never be benchmarked. The separate "benchmark" job therefore dispatches benchmarks.yml on master with its
-# default inputs (workflow_dispatch is the documented exception: it does create a run when sent with
-# GITHUB_TOKEN), unless the PR only touched paths that benchmarks.yml ignores on push. That job is the only
-# one with actions: write. No loop: benchmarks.yml pushes its results with GITHUB_TOKEN (no workflows
+# never be benchmarked. The separate "benchmark" job dispatches benchmarks.yml on master for affected
+# suites (all suites if selection fails). Actions, workflow-only updates, ignored paths and test-only
+# packages do not need measurements. workflow_dispatch does create a run with GITHUB_TOKEN; this job is
+# the only one with actions: write. No loop: benchmarks.yml pushes its results with GITHUB_TOKEN (no workflows
 # triggered) and this workflow only reacts to CI runs of pull_request events.
 #
 # Why this is safe although workflow_run has write permissions: workflow_run always runs the workflow
 # file from the default branch in the base repository context, never the PR's version. These jobs do
-# not check out, build or execute any code from the PR; they only read metadata through the API and
-# call the merge and dispatch endpoints. Event fields controlled by the PR (branch names, titles) are
-# not used in scripts; only the head SHA and numeric run/workflow ids are used, after validation.
+# not check out, build or execute the PR head. The merge job only uses the API; the benchmark job
+# checks out master after merge, without persisted credentials, to read project references. Only validated
+# package names cross the job boundary; event fields such as branch names and titles are not used in scripts.
 # Dependabot-triggered events get a read-only token by default, but the explicit job permissions below
 # apply either way.
 
@@ -76,6 +75,7 @@ jobs:
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
       benchmark: ${{ steps.merge.outputs.benchmark }}
+      packages: ${{ steps.merge.outputs.packages }}
     steps:
       - name: Verify and merge
         id: merge
@@ -182,6 +182,17 @@ jobs:
           fi
           echo "Updated dependencies (all patch/minor):"; echo "$updates"
 
+          # Only validated NuGet names may cross the job boundary. An empty list means "run all".
+          actions_only=true
+          valid_names=true
+          packages=''
+          while IFS= read -r update; do
+            name=${update%$'\t'*}
+            [[ "$name" == */* ]] || actions_only=false
+            if [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]]; then packages+="${packages:+,}$name"; else valid_names=false; fi
+          done <<<"$updates"
+          if [[ "$valid_names" != true ]]; then packages=''; fi
+
           # 6. Every other check run and commit status on the SHA is green; pending ones are awaited (bounded).
           deadline=$((SECONDS + 720))
           while :; do
@@ -209,20 +220,25 @@ jobs:
              && changed=$(gh api "repos/$REPO/pulls/$pr" --jq '.changed_files') \
              && [[ "$changed" =~ ^[1-9][0-9]*$ ]] && [ -n "$files" ] && [ "$(grep -c '' <<<"$files")" = "$changed" ]; then
             benchmark=false
+            workflows_only=true
             while IFS= read -r f; do
+              [[ "$f" == .github/workflows/* ]] || workflows_only=false
               case "$f" in
-                docs/*|site/*|assets/*|*.md|*.MD|.github/dependabot.yml|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/dependabot-automerge.yml) ;;
+                docs/*|site/*|assets/*|*.md|*.MD|.github/dependabot.yml|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/dependabot-automerge.yml|.github/workflows/benchmark-triggers.yml) ;;
                 *) benchmark=true ;;
               esac
             done <<<"$files"
+            if [[ "$workflows_only" == true ]]; then benchmark=false; fi
             echo "Changed files ($changed), benchmark=$benchmark:"; echo "$files"
           else
-            echo "::warning::Could not retrieve the complete list of changed files; the merged update will be benchmarked."
+            packages=''
+            echo "::warning::Could not retrieve the complete list of changed files; not narrowing the suite list."
           fi
+          if [[ "$actions_only" == true ]]; then benchmark=false; echo "Action updates need no benchmarks."; fi
 
           # 8. Squash-merge pinned to the verified head SHA (GitHub rejects it if the head moved).
           gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=squash -f sha="$HEAD_SHA" --jq '.message'
-          { echo "merged=true"; echo "benchmark=$benchmark"; } >> "$GITHUB_OUTPUT"
+          { echo "merged=true"; echo "benchmark=$benchmark"; echo "packages=$packages"; } >> "$GITHUB_OUTPUT"
 
   benchmark:
     name: benchmark the merged update
@@ -231,14 +247,37 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read # inspect the merged projects, never the PR head
       actions: write # dispatch benchmarks.yml (nothing else)
     steps:
-      - name: Dispatch the Benchmarks workflow on master (default inputs)
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+      - name: Select suites that reference an updated package
+        id: affected
+        env:
+          PACKAGES: ${{ needs.merge.outputs.packages }}
+        run: |
+          set -euo pipefail
+          if ! result=$(node scripts/affected-suites.mjs --packages "$PACKAGES"); then
+            echo '::warning::Could not resolve affected suites; running all suites.'
+            result=suites=all
+          fi
+          echo "$result"
+          echo "$result" >> "$GITHUB_OUTPUT"
+      - name: Dispatch the Benchmarks workflow on master
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          SUITES: ${{ steps.affected.outputs.suites }}
         run: |
           set -euo pipefail
           # The squash merge used GITHUB_TOKEN, so no push event ran benchmarks.yml for it.
-          gh api -X POST "repos/$REPO/actions/workflows/benchmarks.yml/dispatches" -f ref=master
+          case "$SUITES" in
+            '') echo 'No benchmark suite references the updated packages; skipping dispatch.'; exit 0 ;;
+            all) inputs=() ;;
+            *) inputs=(-f "inputs[suites]=$SUITES") ;;
+          esac
+          gh api -X POST "repos/$REPO/actions/workflows/benchmarks.yml/dispatches" -f ref=master "${inputs[@]}"
           echo "Dispatched benchmarks.yml on master."
