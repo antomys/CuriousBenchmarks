@@ -96,11 +96,13 @@ function main() {
   const args = parseArgs(process.argv.slice(2));
   const discovered = discoverSuites();
   if (discovered.length === 0) throw new Error('No benchmark suites found under src/main.');
-  const scoped = resolveScope(discovered, args.scope ?? process.env.BENCH_SCOPE ?? '');
+  const runtime = (args.reason ?? process.env.BENCH_REASON) === 'dotnet-runtime';
+  if (runtime) console.error('::notice::Planning every suite, OS and TFM for a .NET runtime release.');
+  const scoped = runtime ? discovered : resolveScope(discovered, args.scope ?? process.env.BENCH_SCOPE ?? '');
   const suites = scoped ?? filterSuites(discovered, args.suites ?? process.env.BENCH_SUITES ?? '');
   const empty = suites.length === 0;
-  const oses = pickList(args.os ?? process.env.BENCH_OS ?? '', ALL_OS, ['all', '*']);
-  const tfms = pickList(args.tfms ?? process.env.BENCH_TFMS ?? '', ALL_TFMS, ['both', 'all', '*']);
+  const oses = runtime ? ALL_OS : pickList(args.os ?? process.env.BENCH_OS ?? '', ALL_OS, ['all', '*']);
+  const tfms = runtime ? ALL_TFMS : pickList(args.tfms ?? process.env.BENCH_TFMS ?? '', ALL_TFMS, ['both', 'all', '*']);
   const job = (args.job ?? process.env.BENCH_JOB ?? 'short') || 'short';
   if (!JOBS.includes(job)) throw new Error('Unknown job "' + job + '". Allowed: ' + JOBS.join(', '));
 

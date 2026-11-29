@@ -11,18 +11,18 @@
 //
 // Classification of each changed path (first match wins):
 //   global build/benchmark inputs (Directory.Build.* at any level and the files they reference, global.json,
-//     *.sln, NuGet.Config, coverlet.runsettings, nested Directory.Packages.props, benchmarks.yml,
+//     *.sln, NuGet.Config, nested Directory.Packages.props, benchmarks.yml,
 //     benchmark-leg.yml, the scripts used by the benchmark pipeline)              => suites=all, tests=all
 //   docs/, site/, assets/, Markdown, other workflows, other scripts, root housekeeping files
 //     (.gitignore, .gitattributes, .dockerignore, Dockerfile, *.DotSettings)       => neither
-//   ci.yml, codecov.yml                                                            => all tests, no suites
+//   ci.yml, codecov.yml, coverlet.runsettings                                      => all tests, no suites
 //   Directory.Packages.props: names whose PackageVersion changed between the refs => suites exactly as
 //     --packages resolves them; a name referenced by a test project (or its literal imports) => all tests
 //   src/main/<project>/** (and files a project imports) => that project and every project depending on it
 //     through literal ProjectReferences (followed through literal imports); linked or property-based item
 //     paths that may leave a project directory are unsupported => all, all:
 //     the affected suites, plus the tests of each affected suite's test folder (whole folder namespaces);
-//     a suite without a test folder (e.g. Benchmarks.Stopwatch) runs all tests, so CI builds the solution
+//     a non-suite library or a suite without a test folder runs all tests, so CI builds the solution
 //   src/test: a mapped test folder => its namespaces; shared, unmapped or project-less test files => all tests,
 //     never suites
 //   anything else, or any error (unresolved reference, missing history, unreadable list) => all, all
@@ -151,10 +151,9 @@ const GLOBAL = [
   /(^|\/)global\.json$/i,
   /\.slnx?$/i,
   /(^|\/)nuget\.config$/i,
-  /(^|\/)coverlet\.runsettings$/i,
   /.\/Directory\.Packages\.props$/i, // nested; the root file is compared by package
   /^\.github\/workflows\/(benchmarks|benchmark-leg)\.ya?ml$/i,
-  /^scripts\/(plan-benchmarks|ingest|verify-bdn|env-manifest|affected-suites)\.mjs$/i,
+  /^scripts\/(plan-benchmarks|ingest|verify-bdn|env-manifest|affected-suites|workflow-history)\.mjs$/i,
 ];
 const IGNORED = [
   /^(docs|site|assets)\//i,
@@ -166,7 +165,7 @@ const IGNORED = [
   // Root only: the same names inside a project directory belong to that project.
   /^(\.gitignore|\.gitattributes|\.dockerignore|Dockerfile|[^/]*\.DotSettings(\.user)?)$/i,
 ];
-const TESTS_ONLY = [/^\.github\/workflows\/ci\.ya?ml$/i, /^(\.github\/)?\.?codecov\.ya?ml$/i];
+const TESTS_ONLY = [/(^|\/)coverlet\.runsettings$/i, /^\.github\/workflows\/ci\.ya?ml$/i, /^(\.github\/)?\.?codecov\.ya?ml$/i];
 
 class Full extends Error {}
 const full = reason => { throw new Full(reason); };
@@ -323,7 +322,7 @@ export function selectChanges(root, changed, readPackages = () => null) {
   try {
     return select(root, changed, readPackages);
   } catch (error) {
-    console.error('Selecting everything: ' + (error instanceof Full ? '' : 'could not resolve the selection: ') + String(error.message).split('\n')[0]);
+    console.error('Selecting everything: ' + (error instanceof Full ? error.message : 'could not resolve the selection: ' + JSON.stringify(error.message)));
     return { suites: 'all', tests: 'all' };
   }
 }
@@ -339,9 +338,9 @@ function select(root, changed, readPackages) {
 
   for (const f of list) {
     if (/^\/|^[A-Za-z]:|(^|\/)\.\.?(\/|$)/.test(f)) full('unsafe path ' + JSON.stringify(f));
-    if (GLOBAL.some(re => re.test(f))) full('global build input ' + f);
+    if (GLOBAL.some(re => re.test(f))) full('global build input ' + JSON.stringify(f));
     if (IGNORED.some(re => re.test(f))) continue;
-    if (TESTS_ONLY.some(re => re.test(f))) { why('test configuration ' + f); continue; }
+    if (TESTS_ONLY.some(re => re.test(f))) { why('test configuration ' + JSON.stringify(f)); continue; }
     if (f === 'Directory.Packages.props') {
       const texts = readPackages();
       if (!texts) full('Directory.Packages.props changed and the refs to compare are unavailable');
@@ -353,7 +352,7 @@ function select(root, changed, readPackages) {
         if (!under(rel, 'src/test')) continue;
         for (const file of proj.files) {
           const hit = references(file).packages.find(p => names.includes(p));
-          if (hit) why('test package ' + hit + ' (' + rel + ')');
+          if (hit) why('test package ' + hit + ' (' + JSON.stringify(rel) + ')');
         }
       }
       // Suites: exactly the legacy --packages resolution.
@@ -363,22 +362,22 @@ function select(root, changed, readPackages) {
       continue;
     }
     globals ??= globalInputs(root);
-    if (globals.has(f)) full('file shared by every project through Directory.Build.*: ' + f);
-    if (!/^src\/(main|test)\//.test(f)) full('unclassified path ' + f);
+    if (globals.has(f)) full('file shared by every project through Directory.Build.*: ' + JSON.stringify(f));
+    if (!/^src\/(main|test)\//.test(f)) full('unclassified path ' + JSON.stringify(f));
     graph ??= projectGraph(root);
     const owners = [...ownersOf(graph, f)];
     if (under(f, 'src/test')) {
       // Test sources never select suites (global build inputs were handled above).
-      if (owners.some(o => !under(o, 'src/test'))) full('a production project imports ' + f);
+      if (owners.some(o => !under(o, 'src/test'))) full('a production project imports ' + JSON.stringify(f));
       const relToTests = under(f, TEST_DIR) ? f.slice(TEST_DIR.length + 1) : null;
       const folder = relToTests && Object.values(TEST_FOLDERS).find(dir => under(relToTests, dir));
       if (folder && owners.length === 1 && graph.projects.get(owners[0]).dir === TEST_DIR) testFolders.add(folder);
-      else why('shared or unmapped test file ' + f);
+      else why('shared or unmapped test file ' + JSON.stringify(f));
       continue;
     }
-    if (!owners.length) full('no project owns ' + f);
+    if (!owners.length) full('no project owns ' + JSON.stringify(f));
     for (const owner of owners) {
-      if (under(owner, 'src/test')) why('test project input ' + f);
+      if (under(owner, 'src/test')) why('test project input ' + JSON.stringify(f));
       else affectedProjects.add(owner);
     }
   }
@@ -386,22 +385,21 @@ function select(root, changed, readPackages) {
   if (affectedProjects.size) {
     const testProjects = [...graph.projects.keys()].filter(p => under(p, 'src/test'));
     for (const p of affectedProjects) {
+      if (under(p, 'src/main') && !suiteProject.has(p)) why('non-suite project ' + JSON.stringify(p));
       const reach = graph.dependents.get(p);
       const reachedSuites = [...reach].filter(x => suiteProject.has(x));
       const reachedTests = testProjects.filter(t => reach.has(t));
-      if (!reachedSuites.length && !reachedTests.length) full(p + ' is not used by any suite or test project');
+      if (!reachedSuites.length && !reachedTests.length) full(JSON.stringify(p) + ' is not used by any suite or test project');
       reachedSuites.forEach(x => suites.add(suiteProject.get(x)));
       for (const t of reachedTests) {
-        if (graph.projects.get(t).dir !== TEST_DIR) why('other test project ' + t);
-        // A non-suite project the test project references directly has no dedicated test folder.
-        else if (!suiteProject.has(p) && graph.projects.get(t).links.has(p)) why(p + ' is referenced directly by the tests');
+        if (graph.projects.get(t).dir !== TEST_DIR) why('other test project ' + JSON.stringify(t));
       }
     }
   }
   for (const suite of suites) {
     const folder = TEST_FOLDERS[suiteKey(suite)];
     if (folder) testFolders.add(folder);
-    else why(suite + ' has no unit-test folder (CI must build the whole solution)');
+    else why(JSON.stringify(suite) + ' has no unit-test folder (CI must build the whole solution)');
   }
 
   const namespaces = new Set();
@@ -409,13 +407,13 @@ function select(root, changed, readPackages) {
     const testCs = [...walk(path.join(root, TEST_DIR))].filter(f => f.endsWith('.cs')).map(f => posix(path.relative(path.join(root, TEST_DIR), f)));
     const mapped = Object.values(TEST_FOLDERS);
     const stray = testCs.find(f => !mapped.some(dir => under(f, dir)) && !SHARED_TEST_FILES.some(re => re.test(f)));
-    if (stray) why('unmapped test file ' + TEST_DIR + '/' + stray);
+    if (stray) why('unmapped test file ' + JSON.stringify(TEST_DIR + '/' + stray));
     for (const folder of testFolders) {
       const files = testCs.filter(f => under(f, folder));
-      if (!files.length) why('test folder ' + folder + ' has no sources');
+      if (!files.length) why('test folder ' + JSON.stringify(folder) + ' has no sources');
       for (const f of files) {
         const ns = namespacesOf(path.join(root, TEST_DIR, f));
-        if (!ns.length) why(TEST_DIR + '/' + f + ' declares no namespace');
+        if (!ns.length) why(JSON.stringify(TEST_DIR + '/' + f) + ' declares no namespace');
         ns.forEach(n => namespaces.add(n));
       }
     }
@@ -459,7 +457,7 @@ function main() {
       base: { type: 'string' }, head: { type: 'string' }, push: { type: 'boolean' },
     } }));
   } catch (error) {
-    console.error('Usage error: ' + error.message);
+    console.error('Usage error: ' + JSON.stringify(error.message));
     process.exit(2);
   }
   const root = process.cwd();
@@ -468,7 +466,7 @@ function main() {
     try {
       console.log('suites=' + affected(root, values.packages?.split(',')));
     } catch (error) {
-      console.error('Could not resolve affected suites: ' + error.message);
+      console.error('Could not resolve affected suites: ' + JSON.stringify(error.message));
       console.log('suites=all');
     }
     return;
@@ -487,7 +485,7 @@ function main() {
     const readPackages = () => from && [from, values.head].map(ref => git(root, 'show', ref + ':Directory.Packages.props'));
     sel = selectChanges(root, list, readPackages);
   } catch (error) {
-    console.error('Selecting everything: ' + String(error.message).split('\n')[0]);
+    console.error('Selecting everything: ' + (error instanceof Full ? error.message : JSON.stringify(error.message)));
     sel = { suites: 'all', tests: 'all' };
   }
   console.log(formatSelection(sel));

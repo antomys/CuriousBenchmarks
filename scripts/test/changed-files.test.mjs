@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { selectChanges } from '../affected-suites.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -112,7 +113,8 @@ test('an explicit list file selects one suite; stdin unions and deduplicates sui
 
 test('non-suite library code reaches both direct and transitive consumer suites', t => {
   const { explicit } = fixture(t);
-  scope(explicit('src/main/Library/Value.cs'), 'Benchmarks.CollectionSize,Benchmarks.Enum', filter('CollectionSize', 'Benchmark.Enum'));
+  scope(explicit('src/main/Library/Value.cs'), 'Benchmarks.CollectionSize,Benchmarks.Enum', 'all');
+  scope(explicit('src/main/Bridge/Bridge.csproj'), 'Benchmarks.Enum', 'all');
 });
 
 test('central package versions are compared at refs, not in the working tree', t => {
@@ -167,7 +169,7 @@ test('global build and benchmark configuration is not narrowed', t => {
   for (const file of ['Directory.Build.props', 'Directory.Build.targets', 'global.json', 'Benchmarks.sln']) {
     scope(explicit(file), 'all', 'all', file);
   }
-  for (const file of ['.github/workflows/benchmarks.yml', '.github/workflows/benchmark-leg.yml', 'scripts/plan-benchmarks.mjs']) {
+  for (const file of ['.github/workflows/benchmarks.yml', '.github/workflows/benchmark-leg.yml', 'scripts/plan-benchmarks.mjs', 'scripts/workflow-history.mjs', 'scripts/ingest.mjs']) {
     scope(explicit(file), 'all', 'all', file);
   }
 });
@@ -206,6 +208,17 @@ test('docs, site, assets, Markdown, unrelated workflows, and unrelated scripts d
 test('CI workflow changes run all tests without any benchmark suites', t => {
   const { explicit } = fixture(t);
   scope(explicit('.github/workflows/ci.yml'), '', 'all');
+  scope(explicit('coverlet.runsettings'), '', 'all');
+});
+
+test('selection diagnostics keep paths containing newlines on one line', t => {
+  const log = t.mock.method(console, 'error', () => {});
+  for (const f of ['unknown\n::notice::file', testRoot + '/shared\n::notice::file.cs']) {
+    selectChanges(path.resolve(path.dirname(script), '..'), [f]);
+    const [message] = log.mock.calls.at(-1).arguments;
+    assert.ok(message.includes(JSON.stringify(f)));
+    assert.doesNotMatch(message, /[\r\n]/);
+  }
 });
 
 test('unknown source and a missing dependency graph request full scope', t => {

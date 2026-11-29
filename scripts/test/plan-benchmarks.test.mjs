@@ -11,7 +11,7 @@ const script = fileURLToPath(new URL('../plan-benchmarks.mjs', import.meta.url))
 const ROOT = path.resolve(path.dirname(script), '..');
 const plan = (env) => {
   const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'plan-')), 'out');
-  const r = spawnSync(process.execPath, [script], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, BENCH_SUITES: '', BENCH_SCOPE: '', BENCH_OS: '', BENCH_TFMS: '', ...env, GITHUB_OUTPUT: out } });
+  const r = spawnSync(process.execPath, [script], { cwd: ROOT, encoding: 'utf8', env: { ...process.env, BENCH_SUITES: '', BENCH_SCOPE: '', BENCH_REASON: '', BENCH_OS: '', BENCH_TFMS: '', ...env, GITHUB_OUTPUT: out } });
   assert.equal(r.status, 0, r.stderr);
   return Object.fromEntries(fs.readFileSync(out, 'utf8').trim().split('\n').map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
 };
@@ -24,6 +24,12 @@ test('scope: unset keeps manual semantics, empty plans nothing, list narrows', (
   assert.deepEqual(resolveScope(all, 'Benchmarks.Enum,Benchmarks.String'), ['Benchmarks.Enum', 'Benchmarks.String']);
   assert.equal(plan({}).empty, 'false', 'empty suites input still means all');
   assert.equal(JSON.parse(plan({}).suites).length, all.length);
+});
+
+test('runtime dispatch ignores suite, OS and TFM narrowing', () => {
+  const o = plan({ BENCH_REASON: 'dotnet-runtime', BENCH_SUITES: 'Enum', BENCH_OS: 'ubuntu-latest', BENCH_TFMS: 'net10.0' });
+  assert.deepEqual(JSON.parse(o.plan), JSON.parse(plan({}).plan));
+  assert.equal(Number(o.legs), discoverSuites().length * 6);
 });
 
 test('empty scope yields no legs and no runner flags', () => {

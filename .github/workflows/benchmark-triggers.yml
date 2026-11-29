@@ -54,7 +54,7 @@ jobs:
             # Pushes (even with a matching commit title) and unmarked dispatches are not runtime attempts.
             prior=$(gh api --paginate -X GET "$workflow/runs" \
               -f branch=master -f event=workflow_dispatch -f status=completed -f "created=>=$RELEASE_DATE" -f per_page=100 \
-              --jq '.workflow_runs[] | select((.display_title // .name) == "Benchmarks (dotnet-runtime)") | .html_url')
+              --jq '.workflow_runs[] | select(.conclusion != "cancelled" and (.display_title // .name) == "Benchmarks (dotnet-runtime)") | .html_url')
             prior=${prior%%$'\n'*}
             if [[ -n "$prior" ]]; then
               echo "::warning::Runtime still unmeasured after $prior (released $RELEASE_DATE). Inspect the run and retry manually with force=true."

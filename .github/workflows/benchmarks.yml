@@ -16,10 +16,10 @@ run-name: ${{ inputs.reason == 'dotnet-runtime' && 'Benchmarks (dotnet-runtime)'
 # so data that fails validation is never committed. Pushes made with GITHUB_TOKEN never trigger
 # workflows, so the results commit cannot loop; it also carries [skip ci] and only touches docs/data/**.
 #
-# Pushes to master are scoped by scripts/affected-suites.mjs (push diff before..sha): only suites whose
-# projects (or dependents) changed run, and an empty plan (e.g. a change affecting no suite) starts no legs
-# and skips ingest, commit and pages with a notice. A forced push, an unreachable "before" commit or any
-# selection failure runs all suites. Dispatches choose their suites explicitly (empty = all).
+# Pushes diff from the last completed non-cancelled benchmark on master (falling back to the push's
+# before commit). Only an ancestral base is usable. An empty selection skips all legs and publishing.
+# A newer cancellation may have displaced a scoped run: the next push or dispatch runs every suite.
+# If run history cannot be read, also run every suite rather than risk losing work.
 #
 # Code pushes to master and manual dispatches run benchmarks. Dependabot auto-merges suppress the push
 # event, so dependabot-automerge.yml dispatches the affected suites. A new covered .NET runtime detected
@@ -36,6 +36,7 @@ on:
     paths-ignore:
       - 'docs/**'
       - 'site/**'
+      - '**/coverlet.runsettings'
       - '**/*.md'
       - '**/*.MD'
       - 'assets/**'
@@ -104,31 +105,43 @@ jobs:
       trigger-time: ${{ steps.when.outputs.trigger-time }}
     permissions:
       contents: read
-      actions: read # read this run's created_at (stable across re-runs)
+      actions: read # read run history and this run's created_at
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # the push diff needs the commits between "before" and the pushed sha
-      - name: Scope a push to the affected suites
-        id: scope
-        if: ${{ github.event_name == 'push' }}
+          fetch-depth: 0 # check ancestry of previous benchmark runs
+      - name: Check benchmark run history
+        id: history
         env:
+          GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
-          FORCED: ${{ github.event.forced }}
+        shell: bash
         run: |
-          # Forced pushes (including rewinds) have an unreliable before..sha range: run everything.
-          # The selector prints suites=<all|list|empty> (and tests=...), which is valid step-output syntax.
-          if [ "$FORCED" != true ] && out=$(node scripts/affected-suites.mjs --base "$BEFORE" --head "$GITHUB_SHA" --push); then
+          url="repos/$GITHUB_REPOSITORY/actions/workflows/benchmarks.yml/runs?branch=master&per_page=100"
+          if out=$(gh api --paginate --slurp "$url" | node scripts/workflow-history.mjs benchmarks); then
             echo "$out" >> "$GITHUB_OUTPUT"
           else
-            echo '::warning::Running all suites (forced push or no usable selection).'
+            echo '::notice::Running all suites because benchmark history is unavailable.'
+            echo 'recovery=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Scope a push to the affected suites
+        id: scope
+        if: ${{ github.event_name == 'push' && steps.history.outputs.recovery != 'true' }}
+        env:
+          BASE: ${{ steps.history.outputs.base }}
+        run: |
+          if [ -n "$BASE" ] && out=$(node scripts/affected-suites.mjs --base "$BASE" --head "$GITHUB_SHA" --push); then
+            echo "$out" >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Running all suites (no usable push diff).'
             echo 'suites=all' >> "$GITHUB_OUTPUT"
           fi
       - name: Discover benchmark suites
         id: plan
         env:
-          # On a push the scope step always sets suites: empty means no suite is affected, not "all".
-          BENCH_SCOPE: ${{ github.event_name == 'push' && (steps.scope.outputs.suites || 'empty') || '' }}
+          BENCH_REASON: ${{ inputs.reason }}
+          # Recovery overrides both kinds of suite narrowing. Otherwise an empty push diff plans no suites.
+          BENCH_SCOPE: ${{ steps.history.outputs.recovery == 'true' && 'all' || github.event_name == 'push' && (steps.scope.outputs.suites || 'empty') || '' }}
           BENCH_SUITES: ${{ inputs.suites }}
           BENCH_OS: ${{ inputs.os }}
           BENCH_TFMS: ${{ inputs.tfms }}
