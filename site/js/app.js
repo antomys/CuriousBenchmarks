@@ -15,7 +15,6 @@
   var main = document.getElementById('main');
   var banner = document.getElementById('banner');
   var state = { base: null, index: null, latest: null, runs: {}, trends: {}, charts: [], route: null };
-  var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   // ------------------------------------------------------------------ utilities
 
@@ -27,6 +26,12 @@
 
   /** A count for HTML output: finite numbers only, everything else renders as 0. */
   function num(x) { return M.isNum(x) ? esc(String(x)) : '0'; }
+
+  function plural(n, one, many) { return n === 1 ? one : many; }
+
+  function idHtml(text) {
+    return '<span class="bench-id">' + esc(text).replace(/\./g, '<wbr>.').replace(/\(/g, '<wbr>(') + '</span>';
+  }
 
   /** Link with an allow-listed URL (https: or same-origin relative); otherwise plain content. */
   function link(url, innerHtml) {
@@ -173,7 +178,8 @@
     Chart.defaults.color = cssVar('--muted') || '#555';
     Chart.defaults.borderColor = cssVar('--grid') || '#ddd';
     Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
-    if (reduceMotion) Chart.defaults.animation = false;
+    Chart.defaults.font.size = 12;
+    Chart.defaults.animation = false;
   }
 
   function chartBox(id, height, label) {
@@ -198,14 +204,39 @@
           x: {
             type: log ? 'logarithmic' : 'linear', beginAtZero: !log,
             title: { display: true, text: (metric === 'alloc' ? 'Allocated per operation' : 'Mean time per operation') + (log ? ' (log scale)' : '') + ' \u2014 lower is better' },
-            ticks: { callback: function (v) { return M.fmtMetric(Number(v), metric); }, maxTicksLimit: 8 }
+            ticks: {
+              callback: function (v) { return M.fmtMetric(Number(v), metric); },
+              maxTicksLimit: function (ctx) { return ctx.chart.width < 480 ? 4 : 8; },
+              autoSkipPadding: 12, maxRotation: 0
+            }
           },
-          y: { ticks: { autoSkip: false } }
+          y: { ticks: {
+            autoSkip: false,
+            callback: function (v) {
+              var l = this.getLabelForValue(v), max = Math.max(14, Math.floor(this.chart.width / 13) - 2);
+              var ctx = this.ctx, ticks = this.options.ticks;
+              var maxWidth = this.maxWidth - ticks.padding - this.options.grid.tickLength;
+              return (Array.isArray(l) ? l : [l]).map(function (s, i) {
+                if (i === 0) return s.length > max ? '\u2026' + s.slice(-(max - 1)) : s;
+                ctx.save();
+                ctx.font = Chart.helpers.toFont(ticks.font).string;
+                if (ctx.measureText(s).width > maxWidth) {
+                  while (s.length && ctx.measureText(s + '\u2026').width > maxWidth) s = s.slice(0, -1);
+                  s += '\u2026';
+                }
+                ctx.restore();
+                return s;
+              });
+            }
+          } }
         },
         plugins: {
           legend: { display: data.datasets.length > 1, position: 'top' },
           tooltip: {
             callbacks: {
+              title: function (items) {
+                return (data.fullLabels || data.labels)[items[0].dataIndex];
+              },
               label: function (ctx) {
                 var err = ctx.dataset.errors && ctx.dataset.errors[ctx.dataIndex];
                 return ctx.dataset.label + ': ' + M.fmtMetric(ctx.raw, metric) + (M.isNum(err) && err > 0 ? ' \u00B1 ' + M.fmtTime(err) : '');
@@ -262,34 +293,46 @@
         '<p class="lead">Automated <a href="https://benchmarkdotnet.org/">BenchmarkDotNet</a> measurements of the experiments in this repository, ' +
         'run on GitHub-hosted machines for <strong>.NET 10</strong> and <strong>.NET 11</strong> on <strong>Ubuntu, Windows and macOS</strong>. ' +
         'For every number on this site, <strong>lower is better</strong>.</p>';
-      if (newer.length) html += '<p class="hint">' + num(newer.length) + ' newer smoke-test or superseded run(s) are not used as the headline; see <a href="' + href('changes', { run: newer[0].id }) + '">Changes</a>.</p>';
+      if (newer.length) html += '<p class="hint">' + num(newer.length) + ' newer smoke-test or superseded ' + plural(newer.length, 'run is', 'runs are') + ' not used as the headline; see <a href="' + href('changes', { run: newer[0].id }) + '">Changes</a>.</p>';
 
-      html += '<section aria-labelledby="h-latest"><h2 id="h-latest">Latest run</h2><div class="cards">' +
-        '<article class="card"><h3>When &amp; what</h3><p class="big">' + esc(M.fmtDate(entry.timestamp)) + '</p>' +
-        '<p>Commit ' + (entry.sha7 ? link(entry.commitUrl, '<code>' + esc(entry.sha7) + '</code>') : 'n/a') +
+      var speed = [['R', c.regressions], ['I', c.improvements], ['U', c.unchanged], ['N', c['new']]];
+      if (c.unavailable) speed.push(['X', c.unavailable]);
+      var segments = speed.filter(function (item) { return item[1] > 0; }).map(function (item) {
+        var v = M.VERDICT[item[0]];
+        return '<span class="seg ' + esc(v.cls) + '" style="flex-grow:' + num(item[1]) + '" title="' + num(item[1]) + ' ' + esc(v.label.toLowerCase()) + '"></span>';
+      }).join('');
+
+      function legCount(n, cls) {
+        return '<b class="' + (n ? esc(cls) : 'zero') + '">' + num(n) + '</b>';
+      }
+
+      html += '<section aria-labelledby="h-latest"><h2 id="h-latest">Latest run</h2><div class="run-panel">' +
+        '<div class="run-id"><p class="run-date">' + esc(M.fmtDate(entry.timestamp)) + '</p>' +
+        '<p class="meta">commit ' + (entry.sha7 ? link(entry.commitUrl, '<code>' + esc(entry.sha7) + '</code>') : 'n/a') +
         ' \u00B7 job <strong>' + esc(entry.job || 'n/a') + '</strong>' + runTags(entry) + '</p>' +
-        '<p>' + num(entry.suites.length) + ' suite(s), ' + num(c.cases) + ' measurements' + (entry.runUrl ? ' \u00B7 ' + link(entry.runUrl, 'CI log') : '') + '</p></article>' +
-        '<article class="card"><h3>Speed vs previous run</h3><ul class="counts">' +
-        '<li><a href="' + href('changes', { run: entry.id, v: 'R' }) + '">' + badge('R') + ' <strong>' + num(c.regressions) + '</strong></a></li>' +
-        '<li><a href="' + href('changes', { run: entry.id, v: 'I' }) + '">' + badge('I') + ' <strong>' + num(c.improvements) + '</strong></a></li>' +
-        '<li><a href="' + href('changes', { run: entry.id, v: 'U' }) + '">' + badge('U') + ' <strong>' + num(c.unchanged) + '</strong></a></li>' +
-        '<li><a href="' + href('changes', { run: entry.id, v: 'N' }) + '">' + badge('N') + ' <strong>' + num(c['new']) + '</strong></a></li>' +
-        (c.unavailable ? '<li><a href="' + href('changes', { run: entry.id, v: 'X' }) + '">' + badge('X') + ' <strong>' + num(c.unavailable) + '</strong></a></li>' : '') + '</ul></article>' +
-        '<article class="card"><h3>Memory vs previous run</h3><ul class="counts">' +
-        '<li><a href="' + href('changes', { run: entry.id, v: 'R', metric: 'alloc' }) + '">' + badge('R', M.ALLOC_VERDICT) + ' <strong>' + num(c.allocRegressions) + '</strong></a></li>' +
-        '<li><a href="' + href('changes', { run: entry.id, v: 'I', metric: 'alloc' }) + '">' + badge('I', M.ALLOC_VERDICT) + ' <strong>' + num(c.allocImprovements) + '</strong></a></li></ul></article>' +
-        '<article class="card"><h3>Run health</h3><ul class="counts">' +
-        '<li><span class="badge good"><span aria-hidden="true">\u2713</span> Complete</span> <strong>' + num(okLegs) + '</strong></li>' +
-        '<li><span class="badge warn"><span aria-hidden="true">!</span> Partial</span> <strong>' + num(c.partialLegs) + '</strong></li>' +
-        '<li><span class="badge bad"><span aria-hidden="true">\u2715</span> Failed</span> <strong>' + num(c.failedLegs) + '</strong></li>' +
-        (c.missingLegs ? '<li><span class="badge bad"><span aria-hidden="true">?</span> of which missing</span> <strong>' + num(c.missingLegs) + '</strong></li>' : '') + '</ul>' +
-        '<p class="hint">' + (M.isNum(c.plannedLegs) ? num(c.plannedLegs) + ' leg(s) planned. ' : '') + 'A \u201cleg\u201d is one suite on one OS with one .NET version.</p></article>' +
+        '<p class="meta">' + num(entry.suites.length) + ' ' + plural(entry.suites.length, 'suite', 'suites') + ' \u00B7 ' +
+        num(c.cases) + ' ' + plural(c.cases, 'measurement', 'measurements') + (entry.runUrl ? ' \u00B7 ' + link(entry.runUrl, 'CI log') : '') + '</p>' +
+        '<p class="meta">Legs: ' + legCount(okLegs, '') + ' complete \u00B7 ' + legCount(c.partialLegs, 'warn') +
+        ' partial \u00B7 ' + legCount(c.failedLegs, 'bad') + ' failed' +
+        (c.missingLegs ? ' \u00B7 ' + legCount(c.missingLegs, 'bad') + ' missing' : '') +
+        (M.isNum(c.plannedLegs) ? ' of ' + legCount(c.plannedLegs, '') + ' planned' : '') + '</p>' +
+        '<p class="hint">A \u201cleg\u201d is one suite on one OS with one .NET version.</p></div>' +
+        '<div class="run-speed"><h3 class="sr-only">Speed vs previous run</h3><p class="label" aria-hidden="true">Speed vs previous run</p><ul class="figures" role="list">' +
+        speed.map(function (item) {
+          var v = M.VERDICT[item[0]];
+          return '<li><a href="' + href('changes', { run: entry.id, v: item[0] }) + '" title="' + esc(v.long || v.label) + '">' +
+            '<span class="fig' + (item[1] ? '' : ' zero') + '">' + num(item[1]) + '</span> ' +
+            '<span class="fig-label"><span class="glyph ' + esc(v.cls) + '" aria-hidden="true">' + esc(v.icon) + '</span> ' + esc(v.label) + '</span></a></li>';
+        }).join('') + '</ul>' +
+        (segments ? '<div class="verdict-bar" aria-hidden="true">' + segments + '</div>' : '') +
+        '<p class="meta">Memory: <a href="' + href('changes', { run: entry.id, v: 'R', metric: 'alloc' }) + '"><b>' + num(c.allocRegressions) + '</b> more<span class="sr-only"> memory allocated</span></a>' +
+        ' \u00B7 <a href="' + href('changes', { run: entry.id, v: 'I', metric: 'alloc' }) + '"><b>' + num(c.allocImprovements) + '</b> less<span class="sr-only"> memory allocated</span></a></p></div>' +
         '</div></section>';
 
       // Heat map
       html += '<section aria-labelledby="h-heat"><h2 id="h-heat">Changes by platform</h2>' +
         '<p>Each cell counts the measurements of the latest run on that OS and .NET version, and how many got slower or faster than the previous run. ' +
-        'Redder cells have more slow-downs, greener cells more speed-ups. Select a cell to see the details.</p>' +
+        'A red edge marks more slow-downs, a green edge more speed-ups. Select a cell to see the details.</p>' +
         '<div class="table-wrap"><table class="heat"><caption class="sr-only">Changes per operating system and .NET version</caption><thead><tr><th scope="col">OS</th>' +
         tfms.map(function (t) { return '<th scope="col">' + esc(M.tfmLabel(t)) + ' <small>' + esc(t) + '</small></th>'; }).join('') + '</tr></thead><tbody>' +
         oses.map(function (os) {
@@ -299,23 +342,23 @@
             var score = cell.cases ? (cell.I - cell.R) / cell.cases : 0;
             var level = cell.failed ? 'fail' : score <= -0.2 ? 'bad2' : score < 0 ? 'bad1' : score >= 0.2 ? 'good2' : score > 0 ? 'good1' : 'flat';
             return '<td class="heat-cell ' + level + '"><a href="' + href('changes', { run: entry.id, os: os, tfm: t, v: 'all' }) + '">' +
-              '<span class="n">' + num(cell.cases) + ' measurements</span>' +
-              '<span><span aria-hidden="true">\u25B2</span> ' + num(cell.R) + ' slower \u00B7 <span aria-hidden="true">\u25BC</span> ' + num(cell.I) + ' faster</span>' +
+              '<span class="n">' + num(cell.cases) + ' ' + plural(cell.cases, 'measurement', 'measurements') + '</span>' +
+              '<span><span class="glyph bad" aria-hidden="true">\u25B2</span> ' + num(cell.R) + ' slower \u00B7 <span class="glyph good" aria-hidden="true">\u25BC</span> ' + num(cell.I) + ' faster</span>' +
               (cell.N ? '<span>' + num(cell.N) + ' new</span>' : '') +
               (cell.X ? '<span>' + num(cell.X) + ' unavailable</span>' : '') +
-              (cell.failed || cell.partial ? '<span class="fail-note">' + (cell.failed ? num(cell.failed) + ' failed' : '') + (cell.failed && cell.partial ? ', ' : '') + (cell.partial ? num(cell.partial) + ' partial' : '') + ' leg(s)</span>' : '') +
+              (cell.failed || cell.partial ? '<span class="fail-note">' + (cell.failed ? num(cell.failed) + ' failed' : '') + (cell.failed && cell.partial ? ', ' : '') + (cell.partial ? num(cell.partial) + ' partial' : '') + ' ' + plural((cell.failed || 0) + (cell.partial || 0), 'leg', 'legs') + '</span>' : '') +
               '</a></td>';
           }).join('') + '</tr>';
         }).join('') + '</tbody></table></div></section>';
 
       function changeTable(list, title, id) {
         if (!list.length) return '<div><h3 id="' + id + '">' + esc(title) + '</h3><p class="hint">Nothing beyond the noise band.</p></div>';
-        return '<div><h3 id="' + id + '">' + esc(title) + '</h3><div class="table-wrap"><table class="compact" aria-labelledby="' + id + '"><thead><tr><th scope="col">Benchmark</th><th scope="col" class="num">Previous \u2192 now</th><th scope="col" class="num">Change</th></tr></thead><tbody>' +
+        return '<div><h3 id="' + id + '">' + esc(title) + '</h3><div class="table-wrap"><table class="compact" aria-labelledby="' + id + '"><thead><tr><th scope="col">Benchmark</th><th scope="col" class="num">Previous / now</th><th scope="col" class="num">Change</th></tr></thead><tbody>' +
           list.map(function (x) {
             var r = x.r;
-            return '<tr><td class="wrap-any"><span class="suite-tag">' + esc(M.shortSuite(r.suite)) + '</span> ' + esc(M.caseLabel(r, true)) +
+            return '<tr><td class="wrap-any"><span class="suite-tag">' + esc(M.shortSuite(r.suite)) + '</span>' + idHtml(M.caseLabel(r, true)) +
               '<br><small class="meta">' + esc(M.osLabel(r.os) + ' \u00B7 ' + M.tfmLabel(r.tfm)) + '</small></td>' +
-              '<td class="num">' + esc(M.fmtTime(r.prevMean)) + '<br>\u2192 ' + esc(M.fmtTime(r.mean)) + '</td><td class="num">' + badge(r.v, null, M.fmtPct(x.pct)) + '</td></tr>';
+              '<td class="num"><span class="prev">' + esc(M.fmtTime(r.prevMean)) + '</span><br><span class="now">' + esc(M.fmtTime(r.mean)) + '</span></td><td class="num">' + badge(r.v, null, M.fmtPct(x.pct)) + '</td></tr>';
           }).join('') + '</tbody></table></div></div>';
       }
       html += '<section aria-labelledby="h-top"><h2 id="h-top">Biggest changes since the previous run</h2><div class="two-col">' +
@@ -553,7 +596,7 @@
             var w = M.pickWinner(present.map(function (o) { return pr.cells[o] ? M.metricValue(pr.cells[o], metric) : null; }), present);
             tail = '<td>' + esc(w ? w.winners.map(M.osLabel).join(' / ') + (w.winners.length > 1 ? ' (tie)' : '') : 'n/a') + '</td>';
           }
-          return '<tr><th scope="row">' + esc(M.caseLabel(pr)) + '</th>' + cellsHtml + tail + '</tr>';
+          return '<tr><th scope="row">' + idHtml(M.caseLabel(pr)) + '</th>' + cellsHtml + tail + '</tr>';
         }).join('') + '</tbody></table></div>';
       html += '<section class="bench" aria-labelledby="h-' + id + '"><h3 id="h-' + id + '">' + esc(t) + '</h3>' +
         chartBox(id, barHeight(data), title + ': ' + t) + '<details open><summary>Table: ' + esc(t) + '</summary>' + table + '</details></section>';
@@ -694,12 +737,12 @@
         if (changeChart) { changeChart.destroy(); state.charts = state.charts.filter(function (c) { return c !== changeChart; }); changeChart = null; }
         var top = rows.filter(function (x) { return M.isNum(x.prev) && M.isNum(x.cur) && x.pct !== null; }).slice(0, CHART_TOP);
         if (!top.length) { box.innerHTML = ''; return; }
+        var fullLabels = top.map(function (x) {
+          return [M.shortSuite(x.r.suite) + ' \u00B7 ' + M.caseLabel(x.r, false), M.osLabel(x.r.os) + ' \u00B7 ' + M.tfmLabel(x.r.tfm) + ' \u00B7 ' + M.fmtPct(x.pct)];
+        });
         var data = {
-          labels: top.map(function (x) {
-            var l = M.shortSuite(x.r.suite) + ' \u00B7 ' + M.caseLabel(x.r, false);
-            if (l.length > 60) l = l.slice(0, 59) + '\u2026';
-            return [l, M.osLabel(x.r.os) + ' \u00B7 ' + M.tfmLabel(x.r.tfm) + ' \u00B7 ' + M.fmtPct(x.pct)];
-          }),
+          labels: fullLabels,
+          fullLabels: fullLabels,
           datasets: [
             { label: 'Previous run', color: '#7F7F7F', data: top.map(function (x) { return x.prev; }), errors: top.map(function () { return null; }) },
             { label: 'This run', color: '#0072B2', data: top.map(function (x) { return x.cur; }), errors: top.map(function (x) { return metric === 'alloc' ? null : x.r.error; }) }
@@ -709,6 +752,9 @@
         var caption = 'Before and after: the ' + top.length + ' largest relative changes matching the filters (' + what + (scale === 'log' ? ', logarithmic scale' : '') + '). Grey bars are the previous run, blue bars this run.';
         box.innerHTML = '<figure class="change-fig" aria-labelledby="change-fig-cap"><figcaption id="change-fig-cap" class="hint">' + esc(caption) + ' The table below lists the same numbers.</figcaption>' +
           chartBox('change-bars', Math.max(220, top.length * 46 + 90), caption) + '</figure>';
+        if (box.querySelector('.chart-box').clientWidth < 480) {
+          data.labels = top.map(function (x, i) { return [M.caseLabel(x.r, false), fullLabels[i][1]]; });
+        }
         changeChart = barChart('change-bars', data, metric, scale);
       }
 
@@ -727,7 +773,7 @@
           '<th scope="col" class="num">\u0394</th><th scope="col" class="num">\u0394 %</th><th scope="col" class="num">Noise band</th><th scope="col">Result</th></tr></thead><tbody>' +
           shown.map(function (x) {
             var r = x.r, d = M.isNum(x.cur) && M.isNum(x.prev) ? x.cur - x.prev : null;
-            return '<tr><td>' + esc(M.shortSuite(r.suite)) + '</td><th scope="row">' + esc(M.caseLabel(r, true)) + '</th><td>' + esc(M.osLabel(r.os) + ' \u00B7 ' + M.tfmLabel(r.tfm)) + '</td>' +
+            return '<tr><td>' + esc(M.shortSuite(r.suite)) + '</td><th scope="row">' + idHtml(M.caseLabel(r, true)) + '</th><td>' + esc(M.osLabel(r.os) + ' \u00B7 ' + M.tfmLabel(r.tfm)) + '</td>' +
               '<td class="num">' + esc(M.isNum(x.prev) ? M.fmtMetric(x.prev, metric) : '\u2014') + '</td><td class="num">' + esc(M.fmtMetric(x.cur, metric)) + '</td>' +
               '<td class="num">' + esc(d === null ? '\u2014' : metric === 'alloc' ? M.fmtSignedBytes(d) : M.fmtSignedTime(d)) + '</td><td class="num">' + esc(d === null ? '\u2014' : M.fmtChangePct(x.cur, x.prev, metric)) + '</td>' +
               '<td class="num">' + esc(metric === 'alloc' ? (M.isNum(x.prev) ? '\u00B15% / 16 B' : '\u2014') : (M.isNum(r.thr) ? '\u00B1' + r.thr + '%' : '\u2014')) + '</td><td>' + badge(r[vField], V) + '</td></tr>';
@@ -774,7 +820,7 @@
       '<li>' + link(state.base + 'index.json', 'index.json') + ' \u2014 every run with metadata and counts</li>' +
       '<li>' + link(state.base + 'latest.json', 'latest.json') + ' \u2014 newest comparable result per suite, OS and .NET version</li>' +
       '<li><code>runs/&lt;timestamp&gt;_&lt;commit&gt;_r&lt;run&gt;a&lt;attempt&gt;.json</code> \u2014 one file per workflow run attempt; <code>trends/&lt;suite&gt;.json</code> \u2014 history per benchmark</li></ul>' +
-      '<p>' + num(idx.runs.length) + ' run(s) recorded' + (idx.updated ? ', last updated ' + esc(M.fmtDate(idx.updated)) : '') + '.</p></section>';
+      '<p>' + num(idx.runs.length) + ' ' + plural(idx.runs.length, 'run', 'runs') + ' recorded' + (idx.updated ? ', last updated ' + esc(M.fmtDate(idx.updated)) : '') + '.</p></section>';
     return Promise.resolve(html);
   }
 
@@ -848,6 +894,23 @@
 
   function init() {
     chartTheme();
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var onThemeChange = function () {
+        chartTheme();
+        state.charts.forEach(function (c) {
+          // Chart.js caches resolved scale colours when creating the chart.
+          Object.keys(c.options.scales).forEach(function (id) {
+            var scale = c.options.scales[id];
+            scale.ticks.color = scale.title.color = Chart.defaults.color;
+            scale.grid.color = scale.border.color = Chart.defaults.borderColor;
+          });
+          c.update();
+        });
+      };
+      if (mq.addEventListener) mq.addEventListener('change', onThemeChange);
+      else if (mq.addListener) mq.addListener(onThemeChange);
+    }
     window.addEventListener('hashchange', function () { render({ fromNav: true }); });
     detectBase().then(function (index) {
       state.index = M.sanitizeIndex(index);
