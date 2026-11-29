@@ -352,12 +352,12 @@ function select(root, changed, readPackages) {
         if (!under(rel, 'src/test')) continue;
         for (const file of proj.files) {
           const hit = references(file).packages.find(p => names.includes(p));
-          if (hit) why('test package ' + hit + ' (' + JSON.stringify(rel) + ')');
+          if (hit) why('test package ' + JSON.stringify(hit) + ' (' + JSON.stringify(rel) + ')');
         }
       }
       // Suites: exactly the legacy --packages resolution.
       const hit = affected(root, names);
-      if (hit === 'all') full('package change reaches every suite or cannot be narrowed: ' + names.join(', '));
+      if (hit === 'all') full('package change reaches every suite or cannot be narrowed: ' + JSON.stringify(names));
       hit.split(',').filter(Boolean).forEach(s => suites.add(s));
       continue;
     }

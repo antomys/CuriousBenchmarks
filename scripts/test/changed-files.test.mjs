@@ -86,7 +86,7 @@ function fixture(t) {
   write(testRoot + '/' + sharedTestModel, 'namespace Benchmarks.Tests.Unit.Benchmark.Serializers.Models;\nclass TestModel {}\n');
   write(packageFile, packages());
   const base = commit('base');
-  return { base, commit, explicit, git, revision, run, write };
+  return { cwd, base, commit, explicit, git, revision, run, write };
 }
 
 function scope(stdout, suites, tests, message = 'unexpected scope') {
@@ -219,6 +219,15 @@ test('selection diagnostics keep paths containing newlines on one line', t => {
     assert.ok(message.includes(JSON.stringify(f)));
     assert.doesNotMatch(message, /[\r\n]/);
   }
+});
+
+test('package diagnostics quote both a test dependency and unresolved package lists', t => {
+  const { cwd } = fixture(t);
+  const log = t.mock.method(console, 'error', () => {});
+  const after = packages({ testOnly: '2.0.0' }).replaceAll('Other.Dependency', 'Unknown.Dependency');
+  selectChanges(cwd, [packageFile], () => [packages(), after]);
+  assert.ok(log.mock.calls.some(c => c.arguments[0].includes('test package "test.only"')));
+  assert.ok(log.mock.calls.some(c => c.arguments[0].includes('["other.dependency","test.only","unknown.dependency"]')));
 });
 
 test('unknown source and a missing dependency graph request full scope', t => {

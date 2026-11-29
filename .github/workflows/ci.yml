@@ -10,7 +10,7 @@ name: CI
 #   none    - docs-only etc.: every test step is skipped and the job prints a notice;
 #   partial - restore/build only the test project and run the tests selected by namespace filter;
 #   full    - restore/build the solution and run all tests (the only scope that collects coverage).
-# PR: merge-base(base, head)..head; push: compare with the last completed non-cancelled push run
+# PR: merge-base(base, head)..head; push: compare with the last successful push run
 # on master whose head is an ancestor. No usable base, dispatch or any selection failure => full.
 # If "changes" fails, the test jobs still run (full) via !cancelled(), and the failed job fails CI.
 
@@ -51,13 +51,14 @@ jobs:
           persist-credentials: false
       - name: Find the last tested push on this history
         id: history
-        if: ${{ github.event_name == 'push' }}
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           url="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=master&event=push&status=completed&per_page=100"
-          if out=$(gh api --paginate --slurp "$url" | node scripts/workflow-history.mjs ci); then
+          if t=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at) &&
+             out=$(gh api --paginate --slurp -X GET "$url" -f "created=<$t" | node scripts/workflow-history.mjs ci "$t"); then
             echo "$out" >> "$GITHUB_OUTPUT"
           else
             echo '::notice::CI history is unavailable; running all tests.'

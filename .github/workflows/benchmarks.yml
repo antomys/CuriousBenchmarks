@@ -1,6 +1,9 @@
 name: Benchmarks
 # A blank run-name preserves GitHub's event-specific default.
-run-name: ${{ inputs.reason == 'dotnet-runtime' && 'Benchmarks (dotnet-runtime)' || '' }}
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' &&
+      (inputs.job == 'dry' && 'Benchmarks (dry)' || !inputs.publish && 'Benchmarks (no-publish)' ||
+       inputs.reason == 'dotnet-runtime' && 'Benchmarks (dotnet-runtime)') || '' }}
 
 # Runs the selected BenchmarkDotNet suites (all unless a push or dispatch narrows them) on {ubuntu, macos, windows} x {net10.0, net11.0},
 # ingests the JSON reports into docs/data (committed to master by github-actions[bot])
@@ -16,10 +19,10 @@ run-name: ${{ inputs.reason == 'dotnet-runtime' && 'Benchmarks (dotnet-runtime)'
 # so data that fails validation is never committed. Pushes made with GITHUB_TOKEN never trigger
 # workflows, so the results commit cannot loop; it also carries [skip ci] and only touches docs/data/**.
 #
-# Pushes diff from the last completed non-cancelled benchmark on master (falling back to the push's
-# before commit). Only an ancestral base is usable. An empty selection skips all legs and publishing.
-# A newer cancellation may have displaced a scoped run: the next push or dispatch runs every suite.
-# If run history cannot be read, also run every suite rather than risk losing work.
+# On master, pushes diff from the newest eligible completion if successful (else the push's before).
+# Only an ancestral base is usable. An empty selection skips all legs and publishing.
+# A cancellation may have displaced scoped work: until a publishing, non-dry run succeeds,
+# plan every suite, OS and TFM. Unavailable history also requests the full matrix.
 #
 # Code pushes to master and manual dispatches run benchmarks. Dependabot auto-merges suppress the push
 # event, so dependabot-automerge.yml dispatches the affected suites. A new covered .NET runtime detected
@@ -110,18 +113,31 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # check ancestry of previous benchmark runs
+      - name: Determine the run's trigger time
+        id: when
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # created_at of the workflow run is identical for every attempt, so a re-run keeps its
+          # place (and its id) in the history. Fallback: the benchmarked commit's committer date.
+          t=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at 2>/dev/null || true)
+          echo "created-at=$t" >> "$GITHUB_OUTPUT"
+          if [ -z "$t" ]; then t=$(git log -1 --format=%cI "$GITHUB_SHA"); echo "::warning::Using commit time $t as trigger time."; fi
+          echo "trigger-time=$t" >> "$GITHUB_OUTPUT"
       - name: Check benchmark run history
         id: history
+        if: ${{ github.ref == 'refs/heads/master' }}
         env:
+          CREATED_AT: ${{ steps.when.outputs.created-at }}
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
         shell: bash
         run: |
-          url="repos/$GITHUB_REPOSITORY/actions/workflows/benchmarks.yml/runs?branch=master&per_page=100"
-          if out=$(gh api --paginate --slurp "$url" | node scripts/workflow-history.mjs benchmarks); then
+          url="repos/$GITHUB_REPOSITORY/actions/workflows/benchmarks.yml/runs?branch=master&status=completed&per_page=100"
+          if out=$(gh api -X GET "$url" -f "created=<$CREATED_AT" | node scripts/workflow-history.mjs benchmarks "$CREATED_AT"); then
             echo "$out" >> "$GITHUB_OUTPUT"
           else
-            echo '::notice::Running all suites because benchmark history is unavailable.'
+            echo '::notice::Planning the full matrix because benchmark history is unavailable.'
             echo 'recovery=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Scope a push to the affected suites
@@ -140,24 +156,13 @@ jobs:
         id: plan
         env:
           BENCH_REASON: ${{ inputs.reason }}
-          # Recovery overrides both kinds of suite narrowing. Otherwise an empty push diff plans no suites.
-          BENCH_SCOPE: ${{ steps.history.outputs.recovery == 'true' && 'all' || github.event_name == 'push' && (steps.scope.outputs.suites || 'empty') || '' }}
+          BENCH_RECOVERY: ${{ steps.history.outputs.recovery }}
+          BENCH_SCOPE: ${{ github.event_name == 'push' && (steps.scope.outputs.suites || 'empty') || '' }}
           BENCH_SUITES: ${{ inputs.suites }}
           BENCH_OS: ${{ inputs.os }}
           BENCH_TFMS: ${{ inputs.tfms }}
           BENCH_JOB: ${{ inputs.job || 'short' }}
         run: node scripts/plan-benchmarks.mjs
-      - name: Determine the run's trigger time
-        id: when
-        if: ${{ steps.plan.outputs.empty != 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # created_at of the workflow run is identical for every attempt, so a re-run keeps its
-          # place (and its id) in the history. Fallback: the benchmarked commit's committer date.
-          t=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at 2>/dev/null || true)
-          if [ -z "$t" ]; then t=$(git log -1 --format=%cI "$GITHUB_SHA"); echo "::warning::Using commit time $t as trigger time."; fi
-          echo "trigger-time=$t" >> "$GITHUB_OUTPUT"
 
   # One reusable-workflow call per OS so each OS gets its own concurrency cap:
   # macOS runners are scarce (5 concurrent on the free plan), Linux ones are plentiful.
