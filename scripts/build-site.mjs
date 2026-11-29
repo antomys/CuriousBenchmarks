@@ -1,6 +1,9 @@
 #!/usr/bin/env node
-// Assembles the GitHub Pages artifact: site/ + docs/data -> <out>/ and <out>/data/.
-// Usage: node scripts/build-site.mjs [--out _site]
+// Assembles the GitHub Pages artifact: site/ + docs/data -> <out>/ and <out>/data/, plus the generated
+// <out>/data/catalog.json (readable names, summaries and code snippets of every [Benchmark] method, parsed from
+// src/main by scripts/benchmark-catalog.mjs).
+// Usage: node scripts/build-site.mjs [--out _site] [--data <dir>]
+//   --data  use another history store instead of docs/data (e.g. a temporary multi-OS fixture for a local preview)
 //
 // <out> is deleted and recreated, so it fails closed unless it is a dedicated build directory:
 //   * a direct child of the canonical repository root whose name starts with "_" (default: _site), or
@@ -24,6 +27,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCatalog, catalogJson } from './benchmark-catalog.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -135,13 +139,17 @@ function copyEntries(src, dst, entries, label) {
  * Assembles <out> (already validated with resolveOut) from siteDir and dataDir (-> <out>/data).
  * Both source trees are scanned completely before <out> is touched.
  */
-export function buildSite({ out, siteDir = path.join(ROOT, 'site'), dataDir = path.join(ROOT, 'docs', 'data') }) {
+export function buildSite({ out, siteDir = path.join(ROOT, 'site'), dataDir = path.join(ROOT, 'docs', 'data'), srcDir = path.join(ROOT, 'src', 'main') }) {
   const siteEntries = scanSourceTree(siteDir, 'site');
   if (siteEntries.some(e => e.rel === '.nojekyll' || e.rel === 'data')) throw new Error('refusing to build the site: site/ must not contain .nojekyll or data (both are generated)');
   const dataSt = lstatOrNull(dataDir);
   // sources/ (the immutable source records) is not needed by the dashboard; runs/ carries the same data.
   const keepData = e => !e.rel.endsWith('.md') && e.rel !== 'sources' && !e.rel.startsWith('sources/');
   const dataEntries = dataSt ? scanSourceTree(dataDir, 'docs/data').filter(keepData) : [];
+  if (dataEntries.some(e => e.rel === 'catalog.json')) throw new Error('refusing to build the site: the data directory must not contain catalog.json (it is generated)');
+  // Generated before <out> is touched, so a parse failure leaves the previous build in place.
+  let catalog = null; // a catalog problem degrades the dashboard to plain labels; it never fails the build
+  try { catalog = lstatOrNull(srcDir) ? catalogJson(buildCatalog(srcDir, 'src/main')) : null; } catch (e) { console.error('warning: benchmark catalog skipped: ' + e.message); }
 
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
@@ -151,6 +159,13 @@ export function buildSite({ out, siteDir = path.join(ROOT, 'site'), dataDir = pa
   if (dataSt) {
     fs.mkdirSync(path.join(out, 'data'));
     for (const [rel, v] of copyEntries(dataDir, path.join(out, 'data'), dataEntries, 'docs/data')) expected.set('data/' + rel, v);
+  }
+  if (catalog !== null) {
+    if (!dataSt) fs.mkdirSync(path.join(out, 'data'));
+    const file = path.join(out, 'data', 'catalog.json');
+    fs.writeFileSync(file, catalog, { flag: 'wx' });
+    const buf = Buffer.from(catalog, 'utf8');
+    expected.set('data/catalog.json', { size: buf.length, hash: crypto.createHash('sha256').update(buf).digest('hex') });
   }
   const marker = path.join(out, '.nojekyll');
   if (lstatOrNull(marker)) throw new Error('refusing to build the site: ' + marker + ' already exists');
@@ -174,8 +189,18 @@ function main() {
   const argv = process.argv.slice(2);
   const outArg = argv.includes('--out') ? argv[argv.indexOf('--out') + 1] : '_site';
   const out = resolveOut(outArg);
-  const { files, bytes } = buildSite({ out });
-  console.log('Site assembled in ' + out + ': ' + files + ' files, ' + (bytes / 1024).toFixed(1) + ' KiB');
+  let dataDir;
+  if (argv.includes('--data')) {
+    const d = argv[argv.indexOf('--data') + 1];
+    if (!d) throw new Error('--data needs a directory');
+    dataDir = path.resolve(d);
+    const st = lstatOrNull(dataDir);
+    if (!st || !st.isDirectory()) throw new Error('--data ' + dataDir + ' is not a directory');
+    if (!lstatOrNull(path.join(dataDir, 'index.json'))) throw new Error('--data ' + dataDir + ' has no index.json');
+    if (inside(dataDir, out) || same(dataDir, out) || inside(out, dataDir)) throw new Error('--data must not overlap --out');
+  }
+  const { files, bytes } = buildSite(dataDir ? { out, dataDir } : { out });
+  console.log('Site assembled in ' + out + ': ' + files + ' files, ' + (bytes / 1024).toFixed(1) + ' KiB' + (dataDir ? ' (data from ' + dataDir + ')' : ''));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

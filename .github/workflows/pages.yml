@@ -1,6 +1,7 @@
 name: Pages
 
-# Redeploys the results dashboard when the site or the data change on master through a
+# Redeploys the results dashboard when the site, the data or the benchmark sources (names, summaries and code
+# snippets in data/catalog.json are generated from src/main) change on master through a
 # normal (human) push. Results commits from benchmarks.yml use GITHUB_TOKEN + [skip ci] and
 # are deployed by that workflow itself, so this never loops. PRs only validate.
 
@@ -11,12 +12,14 @@ on:
       - 'site/**'
       - 'docs/data/**'
       - 'scripts/**'
+      - 'src/main/**/*.cs'
       - '.github/workflows/pages.yml'
   pull_request:
     paths:
       - 'site/**'
       - 'docs/data/**'
       - 'scripts/**'
+      - 'src/main/**/*.cs'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -32,9 +35,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Test data scripts
-        run: node --test scripts/test/ingest.test.mjs
+        run: node --test scripts/test/ingest.test.mjs scripts/test/benchmark-catalog.test.mjs scripts/test/model.test.mjs
       - name: Validate site and data
-        run: node scripts/check-site.mjs
+        run: node scripts/check-site.mjs --strict
       - name: Assemble site
         run: node scripts/build-site.mjs --out _site
       - name: Upload Pages artifact

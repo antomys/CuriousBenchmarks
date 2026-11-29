@@ -7,6 +7,7 @@
 //    every derived run file carries exactly the measurements of its source record
 //  * site/js/model.js runs over the real data (the same validation and code paths the dashboard uses)
 //  * suites whose legs all failed (or that only have smoke-test runs) may have empty trends
+//  * the benchmark catalog (scripts/benchmark-catalog.mjs) parses src/main and passes the dashboard validation
 // Usage: node scripts/check-site.mjs [--data docs/data]
 // Exit code 1 on any error. Dependency-free: Node.js >= 18 built-ins only.
 
@@ -17,11 +18,13 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { sourceOfDerived, canonicalJson, SOURCE_FIELDS } from './ingest.mjs';
+import { buildCatalog, catalogJson, countMethods } from './benchmark-catalog.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const DATA = path.resolve(ROOT, argv.includes('--data') ? argv[argv.indexOf('--data') + 1] : 'docs/data');
 const SITE = path.join(ROOT, 'site');
+const STRICT = argv.includes('--strict'); // catalog problems are errors only with --strict (pages.yml); elsewhere notes, so they never block committing results
 const errors = [];
 const notes = [];
 const err = m => errors.push(m);
@@ -178,7 +181,30 @@ if (!fs.existsSync(path.join(DATA, 'index.json'))) {
   }
 }
 
-// 4. model sanity
+// 4. benchmark catalog (generated into data/catalog.json by build-site.mjs)
+let catalog = null;
+function catalogProblem(m) { if (STRICT) err('catalog: ' + m); else notes.push('catalog problem (not blocking without --strict): ' + m); }
+const SRC = path.join(ROOT, 'src', 'main');
+if (fs.existsSync(SRC)) {
+  try {
+    const raw = buildCatalog(SRC, 'src/main');
+    catalog = M.sanitizeCatalog(JSON.parse(catalogJson(raw)));
+    for (const i of catalog.issues) catalogProblem('dashboard validation: ' + i);
+    if (!countMethods(raw)) catalogProblem('no [Benchmark] methods found in src/main');
+    notes.push('catalog: ' + Object.keys(raw.suites).length + ' suite(s), ' + countMethods(raw) + ' benchmark method(s)');
+  } catch (e) { catalogProblem(e.message); }
+}
+if (catalog && fs.existsSync(path.join(DATA, 'latest.json'))) {
+  // Not an error: a missing entry only means the UI shows the readable label without a source card.
+  try {
+    const rows = M.flatten(M.normalize(JSON.parse(fs.readFileSync(path.join(DATA, 'latest.json'), 'utf8'))).groups);
+    const keys = M.uniq(rows.map(r => r.suite + '|' + r.type + '|' + r.method));
+    const missing = keys.filter(k => { const [s, t, m] = k.split('|'); return !M.catalogEntry(catalog, s, t, m); });
+    notes.push('catalog covers ' + (keys.length - missing.length) + ' of ' + keys.length + ' benchmark(s) in latest.json' + (missing.length ? ' (missing: ' + missing.slice(0, 5).join(', ') + ')' : ''));
+  } catch (e) { /* latest.json problems are reported above */ }
+}
+
+// 5. model sanity
 const expect = (a, b, what) => { if (a !== b) err('model.' + what + ': expected ' + JSON.stringify(b) + ', got ' + JSON.stringify(a)); };
 expect(M.fmtTime(1234), '1.23\u00A0\u00B5s', 'fmtTime');
 expect(M.fmtBytes(2048), '2\u00A0KB', 'fmtBytes');
@@ -195,6 +221,9 @@ expect(M.safeUrl('http://example.com/'), null, 'safeUrl(http:)');
 expect(M.safeUrl('https://github.com/a/b'), 'https://github.com/a/b', 'safeUrl(https)');
 expect(M.safeUrl('data/index.json'), 'data/index.json', 'safeUrl(relative)');
 expect(M.fmtDate('<img src=x onerror=alert(1)>'), 'n/a', 'fmtDate(invalid)');
+expect(M.humanize('CollectionCountExists'), 'Collection count exists', 'humanize');
+expect(M.paramsLabel('Size=10000'), 'Size 10,000', 'paramsLabel');
+expect(M.sanitizeCatalog({ suites: { 'Benchmarks.X': { C: { methods: { M: { sourcePath: 'src/main/../x.cs' } } } } } }).suites['Benchmarks.X'].C.methods.M.sourcePath, null, 'sanitizeCatalog(path traversal)');
 
 for (const n of notes) console.log('note: ' + n);
 if (errors.length) { for (const e of errors) console.error('::error::' + e); process.exit(1); }

@@ -1,0 +1,266 @@
+// Tests for scripts/benchmark-catalog.mjs (the build-time C# parser behind the benchmark cards).
+// Run: node --test scripts/test/
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { maskCSharp, matchBrace, parseCSharp, cleanSummary, dedent, callCandidates, isBenchmarkAttribute, catalogFromSources, buildCatalog, MAX_SNIPPET_LINES } from '../benchmark-catalog.mjs';
+import { resolveOut, buildSite } from '../build-site.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const M = createRequire(import.meta.url)(path.join(ROOT, 'site', 'js', 'model.js'));
+
+const BENCH = [
+  'using BenchmarkDotNet.Attributes;',
+  '',
+  'namespace Benchmarks.Demo.Benchmarks;',
+  '',
+  '/// <summary>',
+  '///     Benchmarks of <see cref="DemoService" />.',
+  '/// </summary>',
+  '[MemoryDiagnoser, CategoriesColumn,',
+  ' GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]',
+  'public class DemoBenchmarks : DemoBase',
+  '{',
+  '    private const string Braces = "}{ not a block // nor a comment";',
+  '    private readonly int[] _items = [1, 2, 3];',
+  '',
+  '    /// <summary>',
+  '    ///     Counts items with <c>Count()</c>.',
+  '    ///     <para>Allocates an enumerator.</para>',
+  '    /// </summary>',
+  '    /// <returns>Count.</returns>',
+  '    [BenchmarkCategory("A"), Benchmark(Baseline = true)]',
+  '    public int CountItems()',
+  '    {',
+  '        return _items.CountWithLinq();',
+  '    }',
+  '',
+  '    [Benchmark]',
+  '    public string Interpolated() => $"{_items.Length} {{x}} {(_items.Length > 1 ? "}" : "{")}".Wrap();',
+  '',
+  '    /* [Benchmark] public void Commented() { } */',
+  '    [BenchmarkCategory("A")]',
+  '    public void NotABenchmark() { }',
+  '',
+  '    [Benchmark]',
+  '    public void TwoStatements()',
+  '    {',
+  '        var x = DemoService.CountWithLinq(_items);',
+  '        DemoService.Sink(x);',
+  '    }',
+  '}'
+].join('\n');
+
+const SERVICE = [
+  'namespace Benchmarks.Demo.Services;',
+  '',
+  'public static class DemoService',
+  '{',
+  '    /// <summary>Counts with LINQ.</summary>',
+  '    public static int CountWithLinq<T>(this IEnumerable<T> items) where T : notnull',
+  '    {',
+  '        return items.Count();',
+  '    }',
+  '',
+  '    public static int CountWithLinq(this List<int> items)',
+  '    {',
+  '        return items.Count;',
+  '    }',
+  '',
+  '    public static string Wrap(this string s) => "[" + s + "]";',
+  '    public static void Sink(int x) { }',
+  '}'
+].join('\n');
+
+const BASE = [
+  'namespace Benchmarks.Demo.Benchmarks;',
+  '/// <summary>Shared base.</summary>',
+  'public abstract class DemoBase',
+  '{',
+  '    /// <summary>Inherited benchmark.</summary>',
+  '    [Benchmark]',
+  '    public int Inherited() { return 1; }',
+  '}'
+].join('\n');
+
+test('maskCSharp blanks strings, chars and comments but keeps offsets and interpolation holes', () => {
+  const src = 'var a = "}{"; // {\nvar b = \'{\'; /* } */ var c = @"say ""}"""; var d = $"{x.Y("}")}";';
+  const m = maskCSharp(src);
+  assert.equal(m.length, src.length);
+  assert.equal(m.split('\n').length, src.split('\n').length);
+  assert.ok(!/[{}]/.test(m), 'no braces survive in strings, chars, comments or hole delimiters: ' + m);
+  assert.ok(m.includes('x.Y('), 'hole code stays');
+  const raw = 'var r = """\n  { not code }\n  """; int z() { return 1; }';
+  const mr = maskCSharp(raw);
+  assert.equal(matchBrace(mr, mr.indexOf('{ return')), mr.lastIndexOf('}'));
+  assert.ok(!mr.includes('not code'));
+});
+
+test('isBenchmarkAttribute accepts [Benchmark] forms and rejects other attributes', () => {
+  assert.ok(isBenchmarkAttribute('Benchmark'));
+  assert.ok(isBenchmarkAttribute('Benchmark(Description = "For", Baseline = true)'));
+  assert.ok(isBenchmarkAttribute('BenchmarkCategory(Group.List), Benchmark'));
+  assert.ok(isBenchmarkAttribute('BenchmarkAttribute'));
+  assert.ok(!isBenchmarkAttribute('BenchmarkCategory(Group.List)'));
+  assert.ok(!isBenchmarkAttribute('GlobalSetup'));
+});
+
+test('parseCSharp finds classes, benchmark methods, summaries, lines and bodies', () => {
+  const { classes } = parseCSharp(BENCH);
+  assert.equal(classes.length, 1);
+  const c = classes[0];
+  assert.equal(c.name, 'DemoBenchmarks');
+  assert.equal(c.base, 'DemoBase');
+  assert.equal(c.summary, 'Benchmarks of DemoService.');
+  const byName = Object.fromEntries(c.methods.map(m => [m.name, m]));
+  assert.deepEqual(c.methods.filter(m => m.benchmark).map(m => m.name), ['CountItems', 'Interpolated', 'TwoStatements']);
+  assert.equal(byName.NotABenchmark.benchmark, false);
+  assert.ok(!byName.Commented, 'commented-out code is ignored');
+  assert.equal(byName.CountItems.summary, 'Counts items with Count(). Allocates an enumerator.');
+  assert.equal(byName.CountItems.line, 21);
+  assert.equal(byName.CountItems.code, 'public int CountItems()\n{\n    return _items.CountWithLinq();\n}');
+  assert.equal(byName.Interpolated.expression, true);
+  assert.ok(byName.Interpolated.code.startsWith('public string Interpolated() => $"'));
+});
+
+test('parseCSharp reads generic signatures and constraints as one method (not the return type)', () => {
+  const { classes } = parseCSharp(SERVICE);
+  const names = classes[0].methods.map(m => m.name);
+  assert.deepEqual(names, ['CountWithLinq', 'CountWithLinq', 'Wrap', 'Sink']);
+  assert.equal(classes[0].methods[0].firstParam, 'this IEnumerable<T> items');
+  assert.equal(classes[0].methods[0].summary, 'Counts with LINQ.');
+});
+
+test('callCandidates: single-statement bodies only, outermost call of the chain first', () => {
+  assert.deepEqual(callCandidates('{ return _testCollections[0].TestArray.CountArray(); }'.slice(1, -1), false).map(c => c.name), ['CountArray']);
+  assert.deepEqual(callCandidates(' return Serializers.JilDeserialize<SimpleModel>(_s); ', false)[0], { name: 'JilDeserialize', receiver: 'Serializers', args: 1, argList: ['_s'] });
+  const lambda = callCandidates(' Items.Select(x => Svc.ToDash(x.Values)).Consume(c); ', false).map(c => c.name);
+  assert.deepEqual(lambda, ['Consume', 'Select', 'ToDash']);
+  assert.deepEqual(callCandidates(' var x = A.B(); A.C(x); ', false), []);
+  assert.deepEqual(callCandidates(' if (a) { return A.B(); } return 0; ', false), []);
+  assert.deepEqual(callCandidates(' new Foo(1).Bar() ', true).map(c => c.name), ['Bar']);
+});
+
+test('cleanSummary and dedent produce one quiet line and a capped, dedented snippet', () => {
+  assert.equal(cleanSummary('\n  Getting name by .ToString(). (Boxing allocation).\n'), 'Getting name by .ToString(). (Boxing allocation).');
+  assert.equal(cleanSummary('**NOTE:** uses <see cref="T:System.Enum" /> &amp; <paramref name="x" />'), 'NOTE: uses System.Enum & x');
+  assert.equal(cleanSummary('<see cref="ICollection{T}" />'), 'ICollection<T>');
+  const long = Array.from({ length: 20 }, (_, i) => '        line' + i).join('\n');
+  const d = dedent(long).split('\n');
+  assert.equal(d.length, MAX_SNIPPET_LINES);
+  assert.equal(d[0], 'line0');
+  assert.equal(d[d.length - 1], '\u2026');
+});
+
+test('catalogFromSources resolves service methods, overloads by receiver, inheritance and summaries', () => {
+  const cat = catalogFromSources([
+    { path: 'Benchmarks.Demo/Benchmarks/DemoBenchmarks.cs', text: BENCH },
+    { path: 'Benchmarks.Demo/Benchmarks/DemoBase.cs', text: BASE },
+    { path: 'Benchmarks.Demo/Services/DemoService.cs', text: SERVICE },
+    { path: 'Benchmarks.Common/Helpers.cs', text: 'public static class Helpers { public static int Nothing() { return 0; } }' }
+  ]);
+  assert.deepEqual(Object.keys(cat.suites), ['Benchmarks.Demo'], 'projects without benchmarks are not suites');
+  const cls = cat.suites['Benchmarks.Demo'].DemoBenchmarks;
+  assert.equal(cls.summary, 'Benchmarks of DemoService.');
+  const count = cls.methods.CountItems;
+  assert.equal(count.title, 'Count items');
+  assert.equal(count.sourcePath, 'src/main/Benchmarks.Demo/Benchmarks/DemoBenchmarks.cs');
+  assert.equal(count.line, 21);
+  assert.equal(count.serviceName, 'DemoService.CountWithLinq');
+  assert.match(count.serviceCode, /IEnumerable<T> items/, 'int[] converts to IEnumerable<T>, not to List<int>');
+  assert.equal(cls.methods.Interpolated.serviceName, 'DemoService.Wrap');
+  assert.equal(cls.methods.Interpolated.summary, 'Benchmarks of DemoService.', 'falls back to the class summary');
+  assert.equal(cls.methods.TwoStatements.serviceCode, undefined, 'two statements: no service snippet');
+  assert.equal(cls.methods.Inherited.summary, 'Inherited benchmark.');
+  assert.equal(cls.methods.NotABenchmark, undefined);
+  // overload chosen from the receiver's declared type
+  const cat2 = catalogFromSources([
+    { path: 'Benchmarks.Demo/B.cs', text: 'public class B { private List<int> TestList = []; [Benchmark] public int L() { return TestList.CountWithLinq(); } }' },
+    { path: 'Benchmarks.Demo/Services/DemoService.cs', text: SERVICE }
+  ]);
+  assert.match(cat2.suites['Benchmarks.Demo'].B.methods.L.serviceCode, /List<int> items/);
+});
+
+test('the real sources produce a catalog the dashboard accepts', () => {
+  const cat = buildCatalog(path.join(ROOT, 'src', 'main'), 'src/main');
+  const enumName = cat.suites['Benchmarks.Enum'] && cat.suites['Benchmarks.Enum'].EnumNameBenchmarks;
+  assert.ok(enumName, 'Benchmarks.Enum/EnumNameBenchmarks is catalogued');
+  assert.equal(enumName.methods.CustomGetName.serviceName, 'EnumNameService.CustomGetName');
+  const safe = M.sanitizeCatalog(JSON.parse(JSON.stringify(cat)));
+  assert.deepEqual(safe.issues, []);
+  const hit = M.catalogEntry(safe, 'Benchmarks.Enum', 'EnumNameBenchmarks', 'CustomGetName');
+  assert.equal(hit.entry.title, 'Custom GetName');
+  assert.equal(M.sourceUrl(safe, hit.entry.sourcePath, hit.entry.line), 'https://github.com/antomys/CuriousBenchmarks/blob/master/src/main/Benchmarks.Enum/Benchmarks/EnumNameBenchmarks.cs#L' + hit.entry.line);
+});
+
+test('build-site publishes data/catalog.json and verifies it', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-catalog-'));
+  try {
+    const siteDir = path.join(base, 'site'), dataDir = path.join(base, 'data'), srcDir = path.join(base, 'src');
+    fs.cpSync(path.join(ROOT, 'site'), siteDir, { recursive: true });
+    fs.mkdirSync(dataDir); fs.writeFileSync(path.join(dataDir, 'index.json'), '{"runs":[]}\n');
+    fs.mkdirSync(path.join(srcDir, 'Benchmarks.Demo'), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, 'Benchmarks.Demo', 'DemoBenchmarks.cs'), BENCH);
+    const out = resolveOut(path.join(base, 'out'));
+    buildSite({ out, siteDir, dataDir, srcDir });
+    const cat = JSON.parse(fs.readFileSync(path.join(out, 'data', 'catalog.json'), 'utf8'));
+    assert.ok(cat.suites['Benchmarks.Demo'].DemoBenchmarks.methods.CountItems);
+    fs.writeFileSync(path.join(dataDir, 'catalog.json'), '{}');
+    assert.throws(() => buildSite({ out, siteDir, dataDir, srcDir }), /must not contain catalog\.json/);
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+const bench = (cls, body, extra = '') => ({ path: 'Benchmarks.X/' + cls + '.cs', text: `namespace X;\npublic partial class B {\n${extra}\n${body}\n}\n` });
+const svcOf = (files, method) => { const e = catalogFromSources(files).suites['Benchmarks.X'].B.methods[method]; return e.serviceCode ? e.serviceCode.split('\n')[0] : null; };
+
+test('same-arity overloads are told apart by argument type, not parameter name', () => {
+  const svc = { path: 'Benchmarks.X/Svc.cs', text: `public static class Svc {
+    public static ICollection<T>? Json<T>(string text) { return null; }
+    public static string Json<T>(T[] models) { return ""; }
+    public static int Foreach(this int[] inputArray) { return 0; }
+    public static int Foreach(this ICollection<int> inputCollection) { return 0; }
+  }` };
+  const files = [svc, bench('B', `
+    [Benchmark] public string Ser() { return Svc.Json(_models); }
+    [Benchmark] public int ViaCollection() { return TestCollectionArray.Foreach(); }
+    [Benchmark] public int ViaArray() { return TestArray.Foreach(); }`,
+  'private Model[] _models = []; protected ICollection<int> TestCollectionArray = default!; protected int[] TestArray = default!;')];
+  assert.match(svcOf(files, 'Ser'), /string Json<T>\(T\[\] models\)/);
+  assert.match(svcOf(files, 'ViaCollection'), /this ICollection<int>/); // not int[] although the field name contains "Array"
+  assert.match(svcOf(files, 'ViaArray'), /this int\[\]/);
+});
+
+test('field types come from base classes and bodiless "class X : Base;" partials', () => {
+  const files = [
+    { path: 'Benchmarks.X/Base.cs', text: 'public class Base { protected List<int> Items = default!; }' },
+    { path: 'Benchmarks.X/B.cs', text: 'public partial class B : Base;' },
+    { path: 'Benchmarks.X/B2.cs', text: 'public partial class B { [Benchmark] public int Sum() { return Items.Total(); } }' },
+    { path: 'Benchmarks.X/Svc.cs', text: 'public static class Svc { public static int Total(this int[] a) { return 0; } public static int Total(this List<int> a) { return 1; } }' }
+  ];
+  assert.match(svcOf(files, 'Sum'), /this List<int>/);
+});
+
+test('unresolvable overloads omit the service snippet instead of guessing', () => {
+  const files = [
+    { path: 'Benchmarks.X/Svc.cs', text: 'public static class Svc { public static string Dash(this IEnumerable<string> v) { return ""; } public static string Dash(params string[] v) { return ""; } }' },
+    bench('B', '[Benchmark] public void Run() { Items.Select(m => Svc.Dash(m.Values)).Consume(c); }', 'private Model[] Items = [];')
+  ];
+  assert.equal(svcOf(files, 'Run'), null);
+});
+
+test('a differing return type breaks ties between equally good overloads', () => {
+  const files = [
+    { path: 'Benchmarks.X/Svc.cs', text: 'public static class Svc { public static int Make(string a) { return 0; } public static string Make(string b) { return ""; } }' },
+    bench('B', '[Benchmark] public string Run() { return Svc.Make(Name); }', 'private string Name = "";')
+  ];
+  assert.match(svcOf(files, 'Run'), /string Make/);
+});
+
+test('"record struct X" is parsed as a type named X', () => {
+  const names = parseCSharp('public readonly record struct Pt(int X) { public int A() { return 1; } }\npublic record class Q { }').classes.map(c => c.name);
+  assert.deepEqual(names, ['Pt', 'Q']);
+});

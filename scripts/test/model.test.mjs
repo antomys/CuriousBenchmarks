@@ -63,3 +63,67 @@ test('geomean ignores non-positive values (documented: positive pairs only)', ()
   close(M.geomean([1, 4, 0, null, -2]), 2);
   assert.equal(M.geomean([0, 0]), null);
 });
+
+test('humanize and paramsLabel turn identifiers into readable labels', () => {
+  assert.equal(M.humanize('CollectionCountExists'), 'Collection count exists');
+  assert.equal(M.humanize('DefaultToString'), 'Default ToString');
+  assert.equal(M.humanize('SystemTextJsonSrcGenString'), 'System.Text.Json source-gen string');
+  assert.equal(M.humanize('LinqList'), 'LINQ list');
+  assert.equal(M.humanize('HTTPClientGet'), 'HTTP client get');
+  assert.equal(M.humanize('snake_case_name'), 'Snake case name');
+  assert.equal(M.humanize(''), '');
+  assert.equal(M.paramsLabel('Size=10000'), 'Size 10,000');
+  assert.equal(M.paramsLabel('CollectionSize=100, IsStack=True'), 'Collection size 100 \u00B7 Is stack true');
+  assert.equal(M.paramsLabel(''), '');
+  const r = { suite: 'Benchmarks.CollectionSize', type: 'AnyLengthBenchmarks', method: 'CollectionCountExists', params: 'Size=10000' };
+  assert.deepEqual(M.benchLabel(r, null), { title: 'Collection count exists', params: 'Size 10,000', id: 'AnyLengthBenchmarks.CollectionCountExists', raw: 'AnyLengthBenchmarks.CollectionCountExists (Size=10000)' });
+  assert.equal(M.shortLabel(r, null), 'Collection count exists \u00B7 Size 10,000');
+});
+
+test('sanitizeCatalog rejects unsafe paths and names; catalogEntry handles generic and nested types', () => {
+  const raw = { ref: 'master', suites: {
+    'Benchmarks.X': { 'Foo': { sourcePath: '../../etc/passwd.cs', line: 3, methods: {
+      Bar: { title: 'Bar', code: 'x', sourcePath: 'src/main/Benchmarks.X/Foo.cs', line: 12, serviceName: 'S.T', serviceSourcePath: 'https://evil.example/a.cs', serviceLine: -1 },
+      'bad name': { title: 'x' } } } },
+    '../evil': {} } };
+  const c = M.sanitizeCatalog(raw);
+  assert.equal(c.suites['Benchmarks.X'].Foo.sourcePath, null);
+  const e = c.suites['Benchmarks.X'].Foo.methods.Bar;
+  assert.equal(e.sourcePath, 'src/main/Benchmarks.X/Foo.cs');
+  assert.equal(e.serviceSourcePath, null);
+  assert.equal(e.serviceLine, null);
+  assert.ok(!c.suites['../evil'] && !c.suites['Benchmarks.X'].Foo.methods['bad name']);
+  assert.equal(c.issues.length, 2);
+  assert.ok(M.catalogEntry(c, 'Benchmarks.X', 'Foo<Int32>', 'Bar'));
+  assert.ok(M.catalogEntry(c, 'Benchmarks.X', 'Outer.Foo', 'Bar'));
+  assert.equal(M.catalogEntry(c, 'Benchmarks.X', 'Foo', 'Missing'), null);
+  assert.equal(M.catalogEntry(null, 'Benchmarks.X', 'Foo', 'Bar'), null);
+  assert.deepEqual(M.sanitizeCatalog(null).suites, {});
+});
+
+test('columnUnit picks one unit per column; seriesChange compares first and latest values', () => {
+  const u = M.columnUnit([1200, 3000, 900], 'mean');
+  assert.equal(u.unit, '\u00B5s');
+  assert.equal(u.fmt(1200), '1.2');
+  assert.equal(u.fmt(null), 'n/a');
+  assert.equal(M.columnUnit([2048, 4096], 'alloc').unit, 'KB');
+  assert.equal(M.columnUnit([], 'mean').unit, 'ns');
+  const ch = M.seriesChange([null, 10, 12, null, 8]);
+  assert.equal(ch.first, 10); assert.equal(ch.last, 8); assert.equal(ch.points, 3);
+  close(ch.pct, -20);
+  assert.equal(M.seriesChange([null, 5]).pct, null);
+  assert.equal(M.seriesChange([]).points, 0);
+});
+
+test('trendData gives short date ticks and full tooltip titles', () => {
+  const t = M.sanitizeTrend({ runs: [
+    { id: 'a', timestamp: '2026-11-27T18:00:00Z', sha7: 'abc1234' },
+    { id: 'b', timestamp: '2026-11-28T09:00:00Z', sha7: 'def5678', sample: true },
+    { id: 'c', timestamp: '2026-11-28T18:00:00Z', sha7: 'aaa0000' }],
+    series: { 'T|M|': { 'windows|net11.0': [[0, 10, 1, 0], [2, 12, 1, 0]], 'windows|net10.0': [[1, 20, 1, 0]] } } });
+  const d = M.trendData(t, 'T|M|', 'mean');
+  assert.deepEqual(d.ticks, ['Nov\u00A027', 'Nov\u00A028 09:00', 'Nov\u00A028 18:00']);
+  assert.equal(d.titles[1], '2026-11-28 09:00\u00A0UTC \u00B7 commit def5678 \u00B7 sample');
+  const net11 = d.datasets.filter(x => x.tfm === 'net11.0')[0];
+  close(net11.change.pct, 20);
+});
