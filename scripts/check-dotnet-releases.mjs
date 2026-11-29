@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { ALL_TFMS } from './plan-benchmarks.mjs';
-import { isSmokeJob } from './ingest.mjs';
+import { isSmokeJob, loadRunFile } from './ingest.mjs';
 
 const urls = ['https://builds.dotnet.microsoft.com', 'https://dotnetcli.blob.core.windows.net']
   .map(host => host + '/dotnet/release-metadata/releases-index.json');
@@ -43,17 +43,38 @@ function compare(a, b) {
   return a.pre.length - b.pre.length;
 }
 
-function check(index, latest) {
+const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+function measuredGroups(data) {
+  const dir = path.join(data, 'runs');
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.json')) : [];
+  if (!files.length) return readJson(path.join(data, 'latest.json')).groups;
+  // A newer sample may have displaced the real measurement in latest.json.
+  const groups = [];
+  for (const file of files) {
+    const run = loadRunFile(path.join(dir, file));
+    if (run.sample || run.smoke || run.superseded) continue;
+    for (const g of run.groups) {
+      if (g.status !== 'failed' && g.rows.some(r => Number.isFinite(r.mean))) {
+        groups.push({ tfm: g.tfm, runtime: g.runtime, sample: g.sample, smoke: g.smoke, job: g.job ?? run.job });
+      }
+    }
+  }
+  return groups;
+}
+
+function check(index, groups) {
   const channels = index['releases-index'];
-  if (!Array.isArray(channels) || !Array.isArray(latest.groups)) throw new Error('Expected releases-index and groups arrays');
+  if (!Array.isArray(channels) || !Array.isArray(groups)) throw new Error('Expected releases-index and groups arrays');
   const reasons = [];
+  let releaseDate = '';
   for (const tfm of ALL_TFMS) {
     const channel = tfm.slice(3);
     const release = channels.find(c => c['channel-version'] === channel);
     if (!release) throw new Error('No release index entry for ' + tfm);
     const target = version(release['latest-runtime']);
     let highest;
-    for (const g of latest.groups) {
+    for (const g of groups) {
       if (g.tfm !== tfm || g.sample || g.smoke || isSmokeJob(g.job) || !g.runtime) continue;
       // In BDN's '.NET X.Y.Z (product, build)' the product may carry an RC suffix
       // absent from the display version. The manifest fallback is a bare version.
@@ -63,20 +84,27 @@ function check(index, latest) {
       if (!recorded.text.startsWith(channel + '.')) continue;
       if (!highest || compare(recorded, highest) > 0) highest = recorded;
     }
+    if (highest && compare(target, highest) <= 0) continue;
+    const date = release['latest-release-date'];
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) {
+      throw new Error('Invalid latest-release-date for ' + channel + ': ' + JSON.stringify(date));
+    }
+    if (date > releaseDate) releaseDate = date;
     if (!highest) reasons.push(tfm + ': no real measurement for runtime ' + target.text);
-    else if (compare(target, highest) > 0) reasons.push(tfm + ': ' + target.text + ' newer than ' + highest.text);
+    else reasons.push(tfm + ': ' + target.text + ' newer than ' + highest.text);
   }
+  const highestMajor = Math.max(...ALL_TFMS.map(tfm => Number(tfm.slice(3).split('.')[0])));
   const uncovered = channels.filter(c => ['active', 'maintenance'].includes(c['support-phase']))
-    .map(c => c['channel-version']).filter(c => /^\d+\.\d+$/.test(c) && !ALL_TFMS.includes('net' + c));
+    .map(c => c['channel-version']).filter(c => /^\d+\.\d+$/.test(c) && Number(c.split('.')[0]) > highestMajor);
   return { dispatch: !!reasons.length, reason: reasons.join('; ') || 'Covered runtimes are up to date',
-    new_channels: [...new Set(uncovered)].join(',') };
+    release_date: releaseDate, new_channels: [...new Set(uncovered)].join(',') };
 }
 
 try {
   const { values } = parseArgs({ options: { 'index-file': { type: 'string' }, data: { type: 'string', default: 'docs/data' } } });
-  const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
   const index = values['index-file'] ? readJson(values['index-file']) : await fetchIndex();
-  const result = check(index, readJson(path.join(values.data, 'latest.json')));
+  const result = check(index, measuredGroups(values.data));
   if (process.env.GITHUB_OUTPUT) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, Object.entries(result).map(([k, v]) => k + '=' + v + '\n').join(''));
   }

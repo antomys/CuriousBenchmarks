@@ -138,7 +138,7 @@ jobs:
           #      ...
           #    EVERY entry must name its dependency and carry update-type semver-patch or semver-minor; zero
           #    entries, an entry without (or with another) update-type, or any line the parser does not
-          #    understand => no merge. The parser prints one "name<TAB>update-type" line per entry.
+          #    understand => no merge. The parser returns the benchmark selection only after validating every entry.
           message=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.commit.message')
           parser=$(cat <<'JS'
           const text = require("fs").readFileSync(0, "utf8").replace(/\r\n?/g, "\n");
@@ -174,24 +174,19 @@ jobs:
             if (!e["dependency-name"]) fail("an entry has no dependency-name");
             if (!allowed.includes(e["update-type"])) fail("update-type " + JSON.stringify(e["update-type"] ?? null) + " of " + e["dependency-name"] + " requires a manual review");
           }
-          process.stdout.write(entries.map(e => e["dependency-name"] + "\t" + e["update-type"] + "\n").join(""));
+          const names = entries.map(e => e["dependency-name"]);
+          const indirect = entries.some(e => e["dependency-type"] === "indirect");
+          // An indirect dependency may affect suites that do not reference it by name.
+          const packages = !indirect && names.every(n => /^[A-Za-z0-9._-]+$/.test(n)) ? names.join(",") : "";
+          console.log(JSON.stringify({ packages, actions_only: !indirect && names.every(n => n.includes("/")) }));
           JS
           )
           if ! updates=$(node -e "$parser" <<<"$message" 2>parse-error.txt); then
             skip "Dependabot metadata: $(head -c 500 parse-error.txt)"
           fi
-          echo "Updated dependencies (all patch/minor):"; echo "$updates"
-
-          # Only validated NuGet names may cross the job boundary. An empty list means "run all".
-          actions_only=true
-          valid_names=true
-          packages=''
-          while IFS= read -r update; do
-            name=${update%$'\t'*}
-            [[ "$name" == */* ]] || actions_only=false
-            if [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]]; then packages+="${packages:+,}$name"; else valid_names=false; fi
-          done <<<"$updates"
-          if [[ "$valid_names" != true ]]; then packages=''; fi
+          echo "Verified patch/minor updates: $updates"
+          actions_only=$(jq -r .actions_only <<<"$updates")
+          packages=$(jq -r .packages <<<"$updates")
 
           # 6. Every other check run and commit status on the SHA is green; pending ones are awaited (bounded).
           deadline=$((SECONDS + 720))
@@ -251,29 +246,33 @@ jobs:
       actions: write # dispatch benchmarks.yml (nothing else)
     steps:
       - uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
         with:
           ref: master
           persist-credentials: false
       - name: Select suites that reference an updated package
         id: affected
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
         env:
           PACKAGES: ${{ needs.merge.outputs.packages }}
         run: |
           set -euo pipefail
-          if ! result=$(node scripts/affected-suites.mjs --packages "$PACKAGES"); then
-            echo '::warning::Could not resolve affected suites; running all suites.'
-            result=suites=all
-          fi
-          echo "$result"
-          echo "$result" >> "$GITHUB_OUTPUT"
+          node scripts/affected-suites.mjs --packages "$PACKAGES" >> "$GITHUB_OUTPUT"
       - name: Dispatch the Benchmarks workflow on master
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          SELECTED: ${{ steps.checkout.outcome == 'success' && steps.affected.outcome == 'success' }}
           SUITES: ${{ steps.affected.outputs.suites }}
         run: |
           set -euo pipefail
           # The squash merge used GITHUB_TOKEN, so no push event ran benchmarks.yml for it.
+          if [[ "$SELECTED" != true ]]; then
+            echo '::warning::Could not resolve affected suites; running all suites.'
+            SUITES=all
+          fi
           case "$SUITES" in
             '') echo 'No benchmark suite references the updated packages; skipping dispatch.'; exit 0 ;;
             all) inputs=() ;;

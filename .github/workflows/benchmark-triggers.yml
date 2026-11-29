@@ -1,11 +1,16 @@
 name: Benchmark triggers
 
 # Poll cheaply; start expensive legs only when a covered runtime lacks real measurements.
+# Even a partial-suite run on master defers the dispatch decision until the next daily check.
 on:
   schedule:
     - cron: '41 4 * * *'
   workflow_dispatch:
     inputs:
+      force:
+        description: 'Retry despite a completed benchmark run since the runtime release'
+        type: boolean
+        default: false
       dry_run:
         description: 'Report coverage without dispatching benchmarks or creating issues'
         type: boolean
@@ -37,13 +42,20 @@ jobs:
         if: ${{ steps.check.outputs.dispatch == 'true' && !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_DATE: ${{ steps.check.outputs.release_date }}
+          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           workflow="repos/$GITHUB_REPOSITORY/actions/workflows/benchmarks.yml"
-          for status in queued in_progress; do
-            count=$(gh api "$workflow/runs?branch=master&status=$status&per_page=1" --jq '.total_count')
-            if (( count > 0 )); then echo "Already $status on master; skipping dispatch."; exit 0; fi
-          done
+          count=$(gh api "$workflow/runs?branch=master&per_page=100" --jq '[.workflow_runs[]|select(.status!="completed")]|length')
+          if (( count > 0 )); then echo "Benchmarks already active on master; skipping dispatch."; exit 0; fi
+          if [[ "$FORCE" != true ]]; then
+            prior=$(gh api -X GET "$workflow/runs" -f branch=master -f status=completed -f "created=>=$RELEASE_DATE" -f per_page=1 --jq '.workflow_runs[].html_url')
+            if [[ -n "$prior" ]]; then
+              echo "::warning::Runtime still unmeasured after $prior (released $RELEASE_DATE). Inspect the run and retry manually with force=true."
+              exit 0
+            fi
+          fi
           # Default inputs: run both TFMs at the same SHA for the runtime comparison page.
           gh api -X POST "$workflow/dispatches" -f ref=master
 
@@ -68,7 +80,7 @@ jobs:
             title="Add .NET $channel to the benchmark matrix"
             if [[ "$DRY_RUN" == true ]]; then echo "Dry run: would check for '$title'."; continue; fi
             # Compare exact titles, excluding pull requests. Don't create on an API failure.
-            existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" |
+            existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" |
               jq -r --arg title "$title" '.[] | select(.pull_request == null and .title == $title) | .number')
             if [[ -n "$existing" ]]; then echo "Already tracked: $title"; continue; fi
             gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body=".NET $channel is now supported. Update:
