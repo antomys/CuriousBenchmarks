@@ -53,7 +53,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: 104px; }
 body {
   margin: 0;
   background: var(--bg);
@@ -72,6 +72,7 @@ code, pre, tbody .num, .bench-id, .suite-tag, .run-date, .fig, .run-panel b, .he
   font-variant-numeric: tabular-nums;
 }
 code, pre { font-size: .92em; }
+:not(pre) > code { overflow-wrap: anywhere; }
 pre { overflow-x: auto; }
 h1, h2, h3 { font-weight: 600; text-wrap: balance; scroll-margin-top: 96px; }
 h1 { font-size: 30px; line-height: 1.2; letter-spacing: -.01em; margin: 32px 0 8px; }
@@ -125,7 +126,7 @@ figure.change-fig { margin: 16px 0; }
 figure.change-fig figcaption { margin-bottom: 8px; }
 .suite-tag { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .suite-tag::after { content: " /"; }
-.bench-id { font-size: 13.5px; font-weight: 400; color: var(--text); overflow-wrap: anywhere; }
+.bench-id { font-size: 13.5px; font-weight: 400; color: var(--text); overflow-wrap: break-word; }
 
 .run-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; padding: 24px; }
 @media (min-width: 880px) {
@@ -175,7 +176,7 @@ td.links a { margin-right: 8px; white-space: nowrap; }
 /* Keep the inset status edge visible over the link's hover surface. */
 .heat-cell a:hover { background: var(--raised); box-shadow: inset 3px 0 0 var(--edge); }
 .heat-cell a:focus-visible { outline-offset: -2px; }
-.heat-cell .n { font-weight: 500; }
+.heat-cell .n { font-weight: 500; white-space: nowrap; }
 .heat .heat-cell.none { color: var(--muted); }
 .heat-cell.flat { --edge: var(--line); }
 .heat-cell.good1 { --edge: color-mix(in srgb, var(--good) 50%, transparent); }
@@ -218,7 +219,11 @@ ul.fails li { color: var(--warn); }
 
 @media (width < 720px) {
   nav.primary { width: 100%; }
-  nav.primary ul { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 4px 4px 8px; margin-inline: -4px; }
+  nav.primary ul {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 4px 4px 8px; margin-inline: -4px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  }
   nav.primary ul::-webkit-scrollbar { display: none; }
 }
 @media (width < 640px) {
@@ -226,7 +231,6 @@ ul.fails li { color: var(--warn); }
   .field { min-width: 100%; }
   .heat .heat-cell { min-width: 136px; }
   .heat th:first-child { width: auto; min-width: 0; white-space: nowrap; }
-  .compact th:nth-child(2) { white-space: normal; }
   .bench-id, tbody .num { font-size: 12.5px; }
   th, td, .heat-cell a { padding: 8px 10px; }
 }

@@ -30,7 +30,7 @@
   function plural(n, one, many) { return n === 1 ? one : many; }
 
   function idHtml(text) {
-    return '<span class="bench-id">' + esc(text).replace(/\./g, '.<wbr>').replace(/\(/g, '<wbr>(') + '</span>';
+    return '<span class="bench-id">' + esc(text).replace(/\./g, '<wbr>.').replace(/\(/g, '<wbr>(') + '</span>';
   }
 
   /** Link with an allow-listed URL (https: or same-origin relative); otherwise plain content. */
@@ -204,14 +204,23 @@
           x: {
             type: log ? 'logarithmic' : 'linear', beginAtZero: !log,
             title: { display: true, text: (metric === 'alloc' ? 'Allocated per operation' : 'Mean time per operation') + (log ? ' (log scale)' : '') + ' \u2014 lower is better' },
-            ticks: { callback: function (v) { return M.fmtMetric(Number(v), metric); }, maxTicksLimit: 8 }
+            ticks: { callback: function (v) { return M.fmtMetric(Number(v), metric); }, maxTicksLimit: 8, maxRotation: 0 }
           },
-          y: { ticks: { autoSkip: false } }
+          y: { ticks: {
+            autoSkip: false,
+            callback: function (v) {
+              var l = this.getLabelForValue(v), max = Math.max(14, Math.floor(this.chart.width / 13) - 2);
+              return (Array.isArray(l) ? l : [l]).map(function (s) { return s.length > max ? '\u2026' + s.slice(-(max - 1)) : s; });
+            }
+          } }
         },
         plugins: {
           legend: { display: data.datasets.length > 1, position: 'top' },
           tooltip: {
             callbacks: {
+              title: function (items) {
+                return (data.fullLabels || data.labels)[items[0].dataIndex];
+              },
               label: function (ctx) {
                 var err = ctx.dataset.errors && ctx.dataset.errors[ctx.dataIndex];
                 return ctx.dataset.label + ': ' + M.fmtMetric(ctx.raw, metric) + (M.isNum(err) && err > 0 ? ' \u00B1 ' + M.fmtTime(err) : '');
@@ -300,8 +309,8 @@
             '<span class="fig-label"><span class="glyph ' + esc(v.cls) + '" aria-hidden="true">' + esc(v.icon) + '</span> ' + esc(v.label) + '</span></a></li>';
         }).join('') + '</ul>' +
         (segments ? '<div class="verdict-bar" aria-hidden="true">' + segments + '</div>' : '') +
-        '<p class="meta">Memory: <a href="' + href('changes', { run: entry.id, v: 'R', metric: 'alloc' }) + '"><b>' + num(c.allocRegressions) + '</b> more</a>' +
-        ' \u00B7 <a href="' + href('changes', { run: entry.id, v: 'I', metric: 'alloc' }) + '"><b>' + num(c.allocImprovements) + '</b> less</a></p></div>' +
+        '<p class="meta">Memory: <a href="' + href('changes', { run: entry.id, v: 'R', metric: 'alloc' }) + '"><b>' + num(c.allocRegressions) + '</b> more<span class="sr-only"> memory allocated</span></a>' +
+        ' \u00B7 <a href="' + href('changes', { run: entry.id, v: 'I', metric: 'alloc' }) + '"><b>' + num(c.allocImprovements) + '</b> less<span class="sr-only"> memory allocated</span></a></p></div>' +
         '</div></section>';
 
       // Heat map
@@ -712,12 +721,12 @@
         if (changeChart) { changeChart.destroy(); state.charts = state.charts.filter(function (c) { return c !== changeChart; }); changeChart = null; }
         var top = rows.filter(function (x) { return M.isNum(x.prev) && M.isNum(x.cur) && x.pct !== null; }).slice(0, CHART_TOP);
         if (!top.length) { box.innerHTML = ''; return; }
+        var fullLabels = top.map(function (x) {
+          return [M.shortSuite(x.r.suite) + ' \u00B7 ' + M.caseLabel(x.r, false), M.osLabel(x.r.os) + ' \u00B7 ' + M.tfmLabel(x.r.tfm) + ' \u00B7 ' + M.fmtPct(x.pct)];
+        });
         var data = {
-          labels: top.map(function (x) {
-            var l = M.shortSuite(x.r.suite) + ' \u00B7 ' + M.caseLabel(x.r, false);
-            if (l.length > 60) l = l.slice(0, 59) + '\u2026';
-            return [l, M.osLabel(x.r.os) + ' \u00B7 ' + M.tfmLabel(x.r.tfm) + ' \u00B7 ' + M.fmtPct(x.pct)];
-          }),
+          labels: fullLabels,
+          fullLabels: fullLabels,
           datasets: [
             { label: 'Previous run', color: '#7F7F7F', data: top.map(function (x) { return x.prev; }), errors: top.map(function () { return null; }) },
             { label: 'This run', color: '#0072B2', data: top.map(function (x) { return x.cur; }), errors: top.map(function (x) { return metric === 'alloc' ? null : x.r.error; }) }
@@ -727,6 +736,9 @@
         var caption = 'Before and after: the ' + top.length + ' largest relative changes matching the filters (' + what + (scale === 'log' ? ', logarithmic scale' : '') + '). Grey bars are the previous run, blue bars this run.';
         box.innerHTML = '<figure class="change-fig" aria-labelledby="change-fig-cap"><figcaption id="change-fig-cap" class="hint">' + esc(caption) + ' The table below lists the same numbers.</figcaption>' +
           chartBox('change-bars', Math.max(220, top.length * 46 + 90), caption) + '</figure>';
+        if (box.querySelector('.chart-box').clientWidth < 480) {
+          data.labels = top.map(function (x, i) { return [M.caseLabel(x.r, false), fullLabels[i][1]]; });
+        }
         changeChart = barChart('change-bars', data, metric, scale);
       }
 
@@ -867,10 +879,21 @@
   function init() {
     chartTheme();
     if (window.matchMedia) {
-      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var onThemeChange = function () {
         chartTheme();
-        if (state.latest) render();
-      });
+        state.charts.forEach(function (c) {
+          // Chart.js caches resolved scale colours when creating the chart.
+          Object.keys(c.options.scales).forEach(function (id) {
+            var scale = c.options.scales[id];
+            scale.ticks.color = scale.title.color = Chart.defaults.color;
+            scale.grid.color = scale.border.color = Chart.defaults.borderColor;
+          });
+          c.update();
+        });
+      };
+      if (mq.addEventListener) mq.addEventListener('change', onThemeChange);
+      else if (mq.addListener) mq.addListener(onThemeChange);
     }
     window.addEventListener('hashchange', function () { render({ fromNav: true }); });
     detectBase().then(function (index) {
