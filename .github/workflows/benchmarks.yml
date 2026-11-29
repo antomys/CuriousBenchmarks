@@ -1,4 +1,6 @@
 name: Benchmarks
+# A blank run-name preserves GitHub's event-specific default.
+run-name: ${{ inputs.reason == 'dotnet-runtime' && 'Benchmarks (dotnet-runtime)' || '' }}
 
 # Runs the selected BenchmarkDotNet suites (all unless a push or dispatch narrows them) on {ubuntu, macos, windows} x {net10.0, net11.0},
 # ingests the JSON reports into docs/data (committed to master by github-actions[bot])
@@ -21,7 +23,8 @@ name: Benchmarks
 #
 # Code pushes to master and manual dispatches run benchmarks. Dependabot auto-merges suppress the push
 # event, so dependabot-automerge.yml dispatches the affected suites. A new covered .NET runtime detected
-# by benchmark-triggers.yml dispatches the full matrix so both TFMs are measured at the same commit.
+# by benchmark-triggers.yml dispatches the full matrix with reason=dotnet-runtime so both TFMs are
+# measured at the same commit and the run is identifiable for the retry check.
 #
 # Data: ingest.mjs only ever ADDS docs/data/sources/<id>.json (immutable source records; replaying the same
 # run attempt with identical content is a no-op, with different content an error) and regenerates the
@@ -66,6 +69,11 @@ on:
         description: 'Commit results to docs/data and deploy Pages (master only)'
         type: boolean
         default: true
+      reason:
+        description: 'Run marker for a .NET runtime release benchmark'
+        type: choice
+        options: ['', dotnet-runtime]
+        default: ''
 
 concurrency:
   # One benchmark pipeline per branch at a time; a newer trigger waits (queued runs coalesce).

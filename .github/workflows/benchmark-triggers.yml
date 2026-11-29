@@ -1,14 +1,14 @@
 name: Benchmark triggers
 
 # Poll cheaply; start expensive legs only when a covered runtime lacks real measurements.
-# Even a partial-suite run on master defers the dispatch decision until the next daily check.
+# Any active benchmark run on master defers dispatch; only completed runtime dispatches count as prior attempts.
 on:
   schedule:
     - cron: '41 4 * * *'
   workflow_dispatch:
     inputs:
       force:
-        description: 'Retry despite a completed benchmark run since the runtime release'
+        description: 'Retry despite a completed .NET runtime benchmark since the release'
         type: boolean
         default: false
       dry_run:
@@ -50,14 +50,19 @@ jobs:
           count=$(gh api "$workflow/runs?branch=master&per_page=100" --jq '[.workflow_runs[]|select(.status!="completed")]|length')
           if (( count > 0 )); then echo "Benchmarks already active on master; skipping dispatch."; exit 0; fi
           if [[ "$FORCE" != true ]]; then
-            prior=$(gh api -X GET "$workflow/runs" -f branch=master -f status=completed -f "created=>=$RELEASE_DATE" -f per_page=1 --jq '.workflow_runs[].html_url')
+            # GitHub filters branch, event, status and creation date; scan all returned pages for the run-name marker.
+            # Pushes (even with a matching commit title) and unmarked dispatches are not runtime attempts.
+            prior=$(gh api --paginate -X GET "$workflow/runs" \
+              -f branch=master -f event=workflow_dispatch -f status=completed -f "created=>=$RELEASE_DATE" -f per_page=100 \
+              --jq '.workflow_runs[] | select((.display_title // .name) == "Benchmarks (dotnet-runtime)") | .html_url')
+            prior=${prior%%$'\n'*}
             if [[ -n "$prior" ]]; then
               echo "::warning::Runtime still unmeasured after $prior (released $RELEASE_DATE). Inspect the run and retry manually with force=true."
               exit 0
             fi
           fi
-          # Default inputs: run both TFMs at the same SHA for the runtime comparison page.
-          gh api -X POST "$workflow/dispatches" -f ref=master
+          # Keep the other defaults: run both TFMs at the same SHA for the runtime comparison page.
+          gh api -X POST "$workflow/dispatches" -f ref=master -f "inputs[reason]=dotnet-runtime"
 
   new-dotnet-channel:
     needs: dotnet-release
