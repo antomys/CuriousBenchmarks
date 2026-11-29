@@ -17,13 +17,13 @@ const parser = block[2].split('\n').map(l => l.slice(block[1].length)).join('\n'
 
 function parse(message) {
   const r = spawnSync(process.execPath, ['-e', parser], { input: message, encoding: 'utf8' });
-  return { ok: r.status === 0, out: r.stdout, err: r.stderr };
+  return { ok: r.status === 0, out: r.status === 0 ? JSON.parse(r.stdout) : r.stdout, err: r.stderr };
 }
 const meta = entries => 'Bump things\n\nBody text\n\n---\nupdated-dependencies:\n' + entries + '...\n\nSigned-off-by: dependabot[bot] <support@github.com>\n';
 const dep = (name, type) => '- dependency-name: ' + name + '\n  dependency-version: 1.2.3\n  dependency-type: direct:production\n' + (type ? '  update-type: ' + type + '\n' : '');
 
 test('single patch/minor updates are accepted', () => {
-  assert.deepEqual(parse(meta(dep('BenchmarkDotNet', 'version-update:semver-patch'))), { ok: true, out: 'BenchmarkDotNet\tversion-update:semver-patch\n', err: '' });
+  assert.deepEqual(parse(meta(dep('BenchmarkDotNet', 'version-update:semver-patch'))), { ok: true, out: { packages: 'BenchmarkDotNet', actions_only: false }, err: '' });
   assert.equal(parse(meta(dep('X', 'version-update:semver-minor')).replace(/\n/g, '\r\n')).ok, true, 'CRLF');
   assert.equal(parse(meta(dep('X', '"version-update:semver-minor"'))).ok, true, 'quoted values');
 });
@@ -31,13 +31,20 @@ test('single patch/minor updates are accepted', () => {
 test('grouped updates need an allowed update-type on EVERY entry', () => {
   const ok = parse(meta(dep('A', 'version-update:semver-patch') + dep('B', 'version-update:semver-minor')));
   assert.equal(ok.ok, true);
-  assert.equal(ok.out, 'A\tversion-update:semver-patch\nB\tversion-update:semver-minor\n');
+  assert.deepEqual(ok.out, { packages: 'A,B', actions_only: false });
   const missing = parse(meta(dep('A', 'version-update:semver-patch') + dep('B', null)));
   assert.equal(missing.ok, false);
   assert.match(missing.err, /update-type null of B/);
   assert.equal(missing.out, '', 'nothing is reported as accepted');
   assert.equal(parse(meta(dep('A', 'version-update:semver-patch') + dep('B', 'version-update:semver-major'))).ok, false);
   assert.equal(parse(meta(dep('A', 'version-update:semver-minor') + dep('B', 'security-update'))).ok, false);
+});
+
+test('one indirect dependency prevents narrowing the entire group', () => {
+  const patch = name => dep(name, 'version-update:semver-patch');
+  assert.deepEqual(parse(meta(patch('A') + patch('B').replace('direct:production', 'indirect'))).out,
+    { packages: '', actions_only: false });
+  assert.deepEqual(parse(meta(patch('actions/checkout'))).out, { packages: '', actions_only: true });
 });
 
 test('missing, empty, ambiguous or malformed metadata is refused', () => {

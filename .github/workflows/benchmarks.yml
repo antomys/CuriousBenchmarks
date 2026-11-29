@@ -1,6 +1,11 @@
 name: Benchmarks
+# A blank run-name preserves GitHub's event-specific default.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' &&
+      (inputs.job == 'dry' && 'Benchmarks (dry)' || !inputs.publish && 'Benchmarks (no-publish)' ||
+       inputs.reason == 'dotnet-runtime' && 'Benchmarks (dotnet-runtime)') || '' }}
 
-# Runs every BenchmarkDotNet suite on {ubuntu, macos, windows} x {net10.0, net11.0},
+# Runs the selected BenchmarkDotNet suites (all unless a push or dispatch narrows them) on {ubuntu, macos, windows} x {net10.0, net11.0},
 # ingests the JSON reports into docs/data (committed to master by github-actions[bot])
 # and redeploys the GitHub Pages dashboard in the same run.
 #
@@ -14,8 +19,15 @@ name: Benchmarks
 # so data that fails validation is never committed. Pushes made with GITHUB_TOKEN never trigger
 # workflows, so the results commit cannot loop; it also carries [skip ci] and only touches docs/data/**.
 #
-# Dependabot updates squash-merged by dependabot-automerge.yml (with GITHUB_TOKEN, which suppresses the
-# push trigger below) are benchmarked through a workflow_dispatch with default inputs sent by that workflow.
+# On master, pushes diff from the newest eligible completion if successful (else the push's before).
+# Only an ancestral base is usable. An empty selection skips all legs and publishing.
+# A cancellation may have displaced scoped work: until a publishing, non-dry run succeeds,
+# plan every suite, OS and TFM. Unavailable history also requests the full matrix.
+#
+# Code pushes to master and manual dispatches run benchmarks. Dependabot auto-merges suppress the push
+# event, so dependabot-automerge.yml dispatches the affected suites. A new covered .NET runtime detected
+# by benchmark-triggers.yml dispatches the full matrix with reason=dotnet-runtime so both TFMs are
+# measured at the same commit and the run is identifiable for the retry check.
 #
 # Data: ingest.mjs only ever ADDS docs/data/sources/<id>.json (immutable source records; replaying the same
 # run attempt with identical content is a no-op, with different content an error) and regenerates the
@@ -27,6 +39,7 @@ on:
     paths-ignore:
       - 'docs/**'
       - 'site/**'
+      - '**/coverlet.runsettings'
       - '**/*.md'
       - '**/*.MD'
       - 'assets/**'
@@ -34,8 +47,7 @@ on:
       - '.github/workflows/ci.yml'
       - '.github/workflows/pages.yml'
       - '.github/workflows/dependabot-automerge.yml'
-  schedule:
-    - cron: '17 3 * * 1' # weekly, Monday 03:17 UTC
+      - '.github/workflows/benchmark-triggers.yml'
   workflow_dispatch:
     inputs:
       job:
@@ -61,6 +73,11 @@ on:
         description: 'Commit results to docs/data and deploy Pages (master only)'
         type: boolean
         default: true
+      reason:
+        description: 'Run marker for a .NET runtime release benchmark'
+        type: choice
+        options: ['', dotnet-runtime]
+        default: ''
 
 concurrency:
   # One benchmark pipeline per branch at a time; a newer trigger waits (queued runs coalesce).
@@ -87,20 +104,15 @@ jobs:
       run-macos: ${{ steps.plan.outputs.run-macos }}
       run-windows: ${{ steps.plan.outputs.run-windows }}
       plan: ${{ steps.plan.outputs.plan }}
+      empty: ${{ steps.plan.outputs.empty }}
       trigger-time: ${{ steps.when.outputs.trigger-time }}
     permissions:
       contents: read
-      actions: read # read this run's created_at (stable across re-runs)
+      actions: read # read run history and this run's created_at
     steps:
       - uses: actions/checkout@v7
-      - name: Discover benchmark suites
-        id: plan
-        env:
-          BENCH_SUITES: ${{ inputs.suites }}
-          BENCH_OS: ${{ inputs.os }}
-          BENCH_TFMS: ${{ inputs.tfms }}
-          BENCH_JOB: ${{ inputs.job || 'short' }}
-        run: node scripts/plan-benchmarks.mjs
+        with:
+          fetch-depth: 0 # check ancestry of previous benchmark runs
       - name: Determine the run's trigger time
         id: when
         env:
@@ -109,8 +121,48 @@ jobs:
           # created_at of the workflow run is identical for every attempt, so a re-run keeps its
           # place (and its id) in the history. Fallback: the benchmarked commit's committer date.
           t=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at 2>/dev/null || true)
+          echo "created-at=$t" >> "$GITHUB_OUTPUT"
           if [ -z "$t" ]; then t=$(git log -1 --format=%cI "$GITHUB_SHA"); echo "::warning::Using commit time $t as trigger time."; fi
           echo "trigger-time=$t" >> "$GITHUB_OUTPUT"
+      - name: Check benchmark run history
+        id: history
+        if: ${{ github.ref == 'refs/heads/master' }}
+        env:
+          CREATED_AT: ${{ steps.when.outputs.created-at }}
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          url="repos/$GITHUB_REPOSITORY/actions/workflows/benchmarks.yml/runs?branch=master&status=completed&per_page=100"
+          if out=$(gh api -X GET "$url" -f "created=<$CREATED_AT" | node scripts/workflow-history.mjs benchmarks "$CREATED_AT"); then
+            echo "$out" >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Planning the full matrix because benchmark history is unavailable.'
+            echo 'recovery=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Scope a push to the affected suites
+        id: scope
+        if: ${{ github.event_name == 'push' && steps.history.outputs.recovery != 'true' }}
+        env:
+          BASE: ${{ steps.history.outputs.base }}
+        run: |
+          if [ -n "$BASE" ] && out=$(node scripts/affected-suites.mjs --base "$BASE" --head "$GITHUB_SHA" --push); then
+            echo "$out" >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Running all suites (no usable push diff).'
+            echo 'suites=all' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Discover benchmark suites
+        id: plan
+        env:
+          BENCH_REASON: ${{ inputs.reason }}
+          BENCH_RECOVERY: ${{ steps.history.outputs.recovery }}
+          BENCH_SCOPE: ${{ github.event_name == 'push' && (steps.scope.outputs.suites || 'empty') || '' }}
+          BENCH_SUITES: ${{ inputs.suites }}
+          BENCH_OS: ${{ inputs.os }}
+          BENCH_TFMS: ${{ inputs.tfms }}
+          BENCH_JOB: ${{ inputs.job || 'short' }}
+        run: node scripts/plan-benchmarks.mjs
 
   # One reusable-workflow call per OS so each OS gets its own concurrency cap:
   # macOS runners are scarce (5 concurrent on the free plan), Linux ones are plentiful.
@@ -154,7 +206,7 @@ jobs:
     name: ingest & validate results
     needs: [plan, bench-ubuntu, bench-windows, bench-macos]
     # Runs even when some legs failed: partial results are still useful and failures are recorded.
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.empty != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

@@ -1,7 +1,7 @@
 name: Dependabot auto-merge
 
 # Squash-merges Dependabot patch/minor updates after CI passed on the PR's exact head commit, then
-# benchmarks the merged result.
+# benchmarks the suites that use the updated packages.
 #
 # Why workflow_run and not pull_request + "gh pr merge --auto": master has no required status checks
 # and the repository does not allow auto-merge, so --auto would either fail or merge immediately
@@ -10,9 +10,10 @@ name: Dependabot auto-merge
 # through the API at that moment:
 #   * the triggering run is a successful pull_request run of ci.yml in this repository, by dependabot[bot],
 #     it is still on that attempt (no re-run started since), and it is the LATEST CI run for the head SHA;
-#   * that run's jobs (latest attempt) are exactly the six expected matrix jobs
+#   * that run's jobs (latest attempt) are exactly the cheap "changes" job plus the six expected matrix jobs
 #     test ({ubuntu,macos,windows}-latest, {net10.0,net11.0}) and every one completed with "success"
-#     (skipped, cancelled or missing jobs => no merge; a new CI job must be added to EXPECTED_JOBS below);
+#     (skipped, cancelled, failed, extra or missing jobs => no merge; a new CI job must be added to
+#     EXPECTED_JOBS below). "changes" scopes the test work (see ci.yml) but never removes a test job;
 #   * exactly one open, non-draft PR into master has that head SHA; it is authored by dependabot[bot],
 #     comes from a branch of this repository and contains exactly ONE commit (Dependabot's standard), which
 #     is that head SHA, authored by dependabot[bot] with a verified signature;
@@ -27,21 +28,20 @@ name: Dependabot auto-merge
 #   * the merge itself is pinned to that SHA (REST "sha" parameter, the equivalent of
 #     "gh pr merge --match-head-commit"), so a push after the checks ran makes GitHub reject it.
 # The changed-file list (used only to decide whether to benchmark) is fetched completely and checked against
-# the PR's changed_files count; if it cannot be retrieved or looks incomplete, the merged update is
-# benchmarked anyway.
+# the PR's changed_files count; if incomplete, run all suites unless all updated dependencies are Actions.
 #
 # A merge made with GITHUB_TOKEN does not trigger "push" workflows, so the merged dependency update would
-# never be benchmarked. The separate "benchmark" job therefore dispatches benchmarks.yml on master with its
-# default inputs (workflow_dispatch is the documented exception: it does create a run when sent with
-# GITHUB_TOKEN), unless the PR only touched paths that benchmarks.yml ignores on push. That job is the only
-# one with actions: write. No loop: benchmarks.yml pushes its results with GITHUB_TOKEN (no workflows
+# never be benchmarked. The separate "benchmark" job dispatches benchmarks.yml on master for affected
+# suites (all suites if selection fails). Actions, workflow-only updates, ignored paths and test-only
+# packages do not need measurements. workflow_dispatch does create a run with GITHUB_TOKEN; this job is
+# the only one with actions: write. No loop: benchmarks.yml pushes its results with GITHUB_TOKEN (no workflows
 # triggered) and this workflow only reacts to CI runs of pull_request events.
 #
 # Why this is safe although workflow_run has write permissions: workflow_run always runs the workflow
 # file from the default branch in the base repository context, never the PR's version. These jobs do
-# not check out, build or execute any code from the PR; they only read metadata through the API and
-# call the merge and dispatch endpoints. Event fields controlled by the PR (branch names, titles) are
-# not used in scripts; only the head SHA and numeric run/workflow ids are used, after validation.
+# not check out, build or execute the PR head. The merge job only uses the API; the benchmark job
+# checks out master after merge, without persisted credentials, to read project references. Only validated
+# package names cross the job boundary; event fields such as branch names and titles are not used in scripts.
 # Dependabot-triggered events get a read-only token by default, but the explicit job permissions below
 # apply either way.
 
@@ -76,6 +76,7 @@ jobs:
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
       benchmark: ${{ steps.merge.outputs.benchmark }}
+      packages: ${{ steps.merge.outputs.packages }}
     steps:
       - name: Verify and merge
         id: merge
@@ -92,6 +93,7 @@ jobs:
           [[ "$RUN_ID" =~ ^[0-9]+$ && "$RUN_ATTEMPT" =~ ^[0-9]+$ && "$WORKFLOW_ID" =~ ^[0-9]+$ ]] || { echo "::error::unexpected run metadata"; exit 1; }
           skip() { echo "::notice::Not merging: $1"; exit 0; }
           EXPECTED_JOBS=(
+            'changes'
             'test (ubuntu-latest, net10.0)' 'test (ubuntu-latest, net11.0)'
             'test (macos-latest, net10.0)' 'test (macos-latest, net11.0)'
             'test (windows-latest, net10.0)' 'test (windows-latest, net11.0)'
@@ -111,11 +113,11 @@ jobs:
           latest=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs?head_sha=$HEAD_SHA&per_page=100" --jq '[.workflow_runs[].id] | max // 0')
           [ "$latest" = "$RUN_ID" ] || skip "run $RUN_ID is not the latest CI run for $HEAD_SHA (latest: $latest)"
 
-          # 3. Exactly the six expected matrix jobs ran (latest attempt) and all of them succeeded.
+          # 3. Exactly the "changes" job and the six expected matrix jobs ran (latest attempt) and all of them succeeded.
           jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | [.name, .status, (.conclusion // "-")] | @tsv' | LC_ALL=C sort)
           expected=$(printf '%s\tcompleted\tsuccess\n' "${EXPECTED_JOBS[@]}" | LC_ALL=C sort)
           echo "$jobs"
-          [ "$jobs" = "$expected" ] || skip "CI jobs are not exactly the six expected matrix jobs, all successful"
+          [ "$jobs" = "$expected" ] || skip "CI jobs are not exactly 'changes' plus the six expected matrix jobs, all successful"
 
           # 4. Exactly one open Dependabot PR into master whose head is this SHA, with exactly one commit.
           prs=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" --jq \
@@ -138,7 +140,7 @@ jobs:
           #      ...
           #    EVERY entry must name its dependency and carry update-type semver-patch or semver-minor; zero
           #    entries, an entry without (or with another) update-type, or any line the parser does not
-          #    understand => no merge. The parser prints one "name<TAB>update-type" line per entry.
+          #    understand => no merge. The parser returns the benchmark selection only after validating every entry.
           message=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '.commit.message')
           parser=$(cat <<'JS'
           const text = require("fs").readFileSync(0, "utf8").replace(/\r\n?/g, "\n");
@@ -174,13 +176,19 @@ jobs:
             if (!e["dependency-name"]) fail("an entry has no dependency-name");
             if (!allowed.includes(e["update-type"])) fail("update-type " + JSON.stringify(e["update-type"] ?? null) + " of " + e["dependency-name"] + " requires a manual review");
           }
-          process.stdout.write(entries.map(e => e["dependency-name"] + "\t" + e["update-type"] + "\n").join(""));
+          const names = entries.map(e => e["dependency-name"]);
+          const indirect = entries.some(e => e["dependency-type"] === "indirect");
+          // An indirect dependency may affect suites that do not reference it by name.
+          const packages = !indirect && names.every(n => /^[A-Za-z0-9._-]+$/.test(n)) ? names.join(",") : "";
+          console.log(JSON.stringify({ packages, actions_only: !indirect && names.every(n => n.includes("/")) }));
           JS
           )
           if ! updates=$(node -e "$parser" <<<"$message" 2>parse-error.txt); then
             skip "Dependabot metadata: $(head -c 500 parse-error.txt)"
           fi
-          echo "Updated dependencies (all patch/minor):"; echo "$updates"
+          echo "Verified patch/minor updates: $updates"
+          actions_only=$(jq -r .actions_only <<<"$updates")
+          packages=$(jq -r .packages <<<"$updates")
 
           # 6. Every other check run and commit status on the SHA is green; pending ones are awaited (bounded).
           deadline=$((SECONDS + 720))
@@ -209,20 +217,25 @@ jobs:
              && changed=$(gh api "repos/$REPO/pulls/$pr" --jq '.changed_files') \
              && [[ "$changed" =~ ^[1-9][0-9]*$ ]] && [ -n "$files" ] && [ "$(grep -c '' <<<"$files")" = "$changed" ]; then
             benchmark=false
+            workflows_only=true
             while IFS= read -r f; do
+              [[ "$f" == .github/workflows/* ]] || workflows_only=false
               case "$f" in
-                docs/*|site/*|assets/*|*.md|*.MD|.github/dependabot.yml|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/dependabot-automerge.yml) ;;
+                docs/*|site/*|assets/*|*.md|*.MD|.github/dependabot.yml|.github/workflows/ci.yml|.github/workflows/pages.yml|.github/workflows/dependabot-automerge.yml|.github/workflows/benchmark-triggers.yml) ;;
                 *) benchmark=true ;;
               esac
             done <<<"$files"
+            if [[ "$workflows_only" == true ]]; then benchmark=false; fi
             echo "Changed files ($changed), benchmark=$benchmark:"; echo "$files"
           else
-            echo "::warning::Could not retrieve the complete list of changed files; the merged update will be benchmarked."
+            packages=''
+            echo "::warning::Could not retrieve the complete list of changed files; not narrowing the suite list."
           fi
+          if [[ "$actions_only" == true ]]; then benchmark=false; echo "Action updates need no benchmarks."; fi
 
           # 8. Squash-merge pinned to the verified head SHA (GitHub rejects it if the head moved).
           gh api -X PUT "repos/$REPO/pulls/$pr/merge" -f merge_method=squash -f sha="$HEAD_SHA" --jq '.message'
-          { echo "merged=true"; echo "benchmark=$benchmark"; } >> "$GITHUB_OUTPUT"
+          { echo "merged=true"; echo "benchmark=$benchmark"; echo "packages=$packages"; } >> "$GITHUB_OUTPUT"
 
   benchmark:
     name: benchmark the merged update
@@ -231,14 +244,41 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      contents: read # inspect the merged projects, never the PR head
       actions: write # dispatch benchmarks.yml (nothing else)
     steps:
-      - name: Dispatch the Benchmarks workflow on master (default inputs)
+      - uses: actions/checkout@v7
+        id: checkout
+        continue-on-error: true
+        with:
+          ref: master
+          persist-credentials: false
+      - name: Select suites that reference an updated package
+        id: affected
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        env:
+          PACKAGES: ${{ needs.merge.outputs.packages }}
+        run: |
+          set -euo pipefail
+          node scripts/affected-suites.mjs --packages "$PACKAGES" >> "$GITHUB_OUTPUT"
+      - name: Dispatch the Benchmarks workflow on master
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          SELECTED: ${{ steps.checkout.outcome == 'success' && steps.affected.outcome == 'success' }}
+          SUITES: ${{ steps.affected.outputs.suites }}
         run: |
           set -euo pipefail
           # The squash merge used GITHUB_TOKEN, so no push event ran benchmarks.yml for it.
-          gh api -X POST "repos/$REPO/actions/workflows/benchmarks.yml/dispatches" -f ref=master
+          if [[ "$SELECTED" != true ]]; then
+            echo '::warning::Could not resolve affected suites; running all suites.'
+            SUITES=all
+          fi
+          case "$SUITES" in
+            '') echo 'No benchmark suite references the updated packages; skipping dispatch.'; exit 0 ;;
+            all) inputs=() ;;
+            *) inputs=(-f "inputs[suites]=$SUITES") ;;
+          esac
+          gh api -X POST "repos/$REPO/actions/workflows/benchmarks.yml/dispatches" -f ref=master "${inputs[@]}"
           echo "Dispatched benchmarks.yml on master."
