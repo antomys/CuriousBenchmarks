@@ -204,13 +204,29 @@
           x: {
             type: log ? 'logarithmic' : 'linear', beginAtZero: !log,
             title: { display: true, text: (metric === 'alloc' ? 'Allocated per operation' : 'Mean time per operation') + (log ? ' (log scale)' : '') + ' \u2014 lower is better' },
-            ticks: { callback: function (v) { return M.fmtMetric(Number(v), metric); }, maxTicksLimit: 8, maxRotation: 0 }
+            ticks: {
+              callback: function (v) { return M.fmtMetric(Number(v), metric); },
+              maxTicksLimit: function (ctx) { return ctx.chart.width < 480 ? 4 : 8; },
+              autoSkipPadding: 12, maxRotation: 0
+            }
           },
           y: { ticks: {
             autoSkip: false,
             callback: function (v) {
               var l = this.getLabelForValue(v), max = Math.max(14, Math.floor(this.chart.width / 13) - 2);
-              return (Array.isArray(l) ? l : [l]).map(function (s) { return s.length > max ? '\u2026' + s.slice(-(max - 1)) : s; });
+              var ctx = this.ctx, ticks = this.options.ticks;
+              var maxWidth = this.maxWidth - ticks.padding - this.options.grid.tickLength;
+              return (Array.isArray(l) ? l : [l]).map(function (s, i) {
+                if (i === 0) return s.length > max ? '\u2026' + s.slice(-(max - 1)) : s;
+                ctx.save();
+                ctx.font = Chart.helpers.toFont(ticks.font).string;
+                if (ctx.measureText(s).width > maxWidth) {
+                  while (s.length && ctx.measureText(s + '\u2026').width > maxWidth) s = s.slice(0, -1);
+                  s += '\u2026';
+                }
+                ctx.restore();
+                return s;
+              });
             }
           } }
         },
