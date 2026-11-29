@@ -1,3 +1,5 @@
+<p align="center"><img src=".github/icon.png" alt="CuriousBenchmarks icon" width="120"></p>
+
 <!-- Improved compatibility of back to top link: See: https://github.com/othneildrew/Best-README-Template/pull/73 -->
 <a id="readme-top"></a>
 
