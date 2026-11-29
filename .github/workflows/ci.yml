@@ -3,16 +3,20 @@ name: CI
 # Build + unit tests on every supported OS and target framework.
 # Contract: the solution multi-targets net10.0;net11.0 (root Directory.Build.props) and
 # global.json pins SDK 11.0.100 (rollForward latestFeature), which builds both TFMs.
+#
+# The six "test (<os>, <tfm>)" jobs ALWAYS exist (dependabot-automerge.yml requires exactly these plus the
+# cheap "changes" job, all successful); they are never skipped. The "changes" job (scripts/affected-suites.mjs)
+# only decides how much work each of them does:
+#   none    - docs-only etc.: every test step is skipped and the job prints a notice;
+#   partial - restore/build only the test project and run the tests selected by namespace filter;
+#   full    - restore/build the solution and run all tests (the only scope that collects coverage).
+# PR: merge-base(base, head)..head; push: before..sha (forced pushes, unknown before commits, workflow_dispatch
+# and any selection failure => full). If "changes" fails, the test jobs still run (full) via !cancelled(), and
+# the failed "changes" job fails the workflow.
 
 on:
   push:
     branches: [master]
-    paths-ignore:
-      - 'docs/**'
-      - 'site/**'
-      - '**/*.md'
-      - '**/*.MD'
-      - 'assets/**'
   pull_request:
     branches: [master]
   workflow_dispatch:
@@ -31,8 +35,44 @@ env:
   NUGET_XMLDOC_MODE: skip
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.scope.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # base/before commits are needed for the diff
+      - name: Select the test scope
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          FORCED: ${{ github.event.forced }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          # The selector prints suites=... and tests=all|none|<filter>, which is valid step-output syntax.
+          # Dispatches, forced pushes and selector failures run everything.
+          case "$EVENT" in
+            pull_request) args=(--base "$PR_BASE" --head "$PR_HEAD") ;;
+            push) args=(--base "$PUSH_BEFORE" --head "$GITHUB_SHA" --push) ;;
+            *) args=() ;;
+          esac
+          if [ "$FORCED" != true ] && [ ${#args[@]} -gt 0 ] && out=$(node scripts/affected-suites.mjs "${args[@]}"); then
+            echo "$out" >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::Running the full test suite (no usable selection).'
+            echo 'tests=all' >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: test (${{ matrix.os }}, ${{ matrix.tfm }})
+    needs: changes
+    # Never skipped: if "changes" failed, fall back to the full scope (the failed job still fails the workflow).
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -45,11 +85,20 @@ jobs:
         shell: bash
     env:
       # Coverage is collected (and uploaded to Codecov) from a single leg only.
-      COVERAGE: ${{ matrix.os == 'ubuntu-latest' && matrix.tfm == 'net11.0' }}
+      COVERAGE: ${{ matrix.os == 'ubuntu-latest' && matrix.tfm == 'net11.0' && (needs.changes.result != 'success' || needs.changes.outputs.tests == 'all' || needs.changes.outputs.tests == '') }}
+      # none | partial | full, from the selector's tests= value; an unusable changes job means full.
+      SCOPE: ${{ needs.changes.result != 'success' && 'full' || needs.changes.outputs.tests == 'none' && 'none' || (needs.changes.outputs.tests == 'all' || needs.changes.outputs.tests == '') && 'full' || 'partial' }}
+      TEST_FILTER: ${{ needs.changes.result == 'success' && needs.changes.outputs.tests || 'all' }}
     steps:
+      - name: No test-relevant changes
+        if: ${{ env.SCOPE == 'none' }}
+        run: echo '::notice::No test-relevant changes; tests skipped.'
+
       - uses: actions/checkout@v7
+        if: ${{ env.SCOPE != 'none' }}
 
       - name: Setup .NET 10 + 11
+        if: ${{ env.SCOPE != 'none' }}
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: |
@@ -58,17 +107,28 @@ jobs:
           global-json-file: global.json
 
       - name: dotnet info
+        if: ${{ env.SCOPE != 'none' }}
         run: dotnet --info
 
       - name: Restore
-        run: dotnet restore Benchmarks.sln
+        if: ${{ env.SCOPE != 'none' }}
+        run: |
+          if [ "$SCOPE" = full ]; then target=Benchmarks.sln; else target=src/test/Benchmarks.Tests.Unit; fi
+          dotnet restore "$target"
 
       - name: Build (${{ matrix.tfm }})
-        run: dotnet build Benchmarks.sln -c Release -f ${{ matrix.tfm }} --no-restore
+        if: ${{ env.SCOPE != 'none' }}
+        run: |
+          if [ "$SCOPE" = full ]; then target=Benchmarks.sln; else target=src/test/Benchmarks.Tests.Unit; fi
+          dotnet build "$target" -c Release -f ${{ matrix.tfm }} --no-restore
 
       - name: Test (${{ matrix.tfm }})
+        if: ${{ env.SCOPE != 'none' }}
         run: |
           extra=()
+          if [ "$SCOPE" = partial ]; then
+            extra+=(--filter "$TEST_FILTER")
+          fi
           if [ "$COVERAGE" = "true" ]; then
             extra+=(--collect "XPlat Code Coverage" --settings coverlet.runsettings)
           fi
@@ -79,7 +139,7 @@ jobs:
             "${extra[@]}"
 
       - name: Upload test results (TRX)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.SCOPE != 'none' }}
         uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ matrix.os }}-${{ matrix.tfm }}

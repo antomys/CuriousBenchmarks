@@ -7,7 +7,10 @@
 //
 // Usage:
 //   node scripts/plan-benchmarks.mjs [--suites "Enum,String"] [--os all|ubuntu-latest|...]
-//                                    [--tfms both|net10.0|net11.0] [--job short]
+//                                    [--tfms both|net10.0|net11.0] [--job short] [--scope all|empty|Suite1,Suite2]
+// --scope (env BENCH_SCOPE) is the affected-suites.mjs selection of a push: when set it replaces --suites.
+// "all" plans every suite, "empty" plans nothing (legs=0, empty=true: the workflow skips every leg and
+// ingest/commit/pages and prints a notice). Without a scope, empty --suites keeps meaning "all suites".
 // Writes GitHub step outputs when GITHUB_OUTPUT is set and always prints a JSON plan.
 // The "plan" output ({suites, tfms, oses, job}) is passed to scripts/ingest.mjs --plan.
 // Dependency-free: Node.js >= 18 built-ins only.
@@ -51,6 +54,13 @@ function tokens(value) {
   return String(value ?? '').split(/[\s,;]+/).map(t => t.trim()).filter(Boolean);
 }
 
+export function resolveScope(all, scope) {
+  const value = String(scope ?? '').trim();
+  if (value === '') return null;
+  if (value.toLowerCase() === 'empty') return [];
+  return filterSuites(all, value);
+}
+
 export function filterSuites(all, filter) {
   const toks = tokens(filter);
   if (toks.length === 0 || toks.some(t => t === '*' || t.toLowerCase() === 'all')) return all;
@@ -84,18 +94,22 @@ function pickList(value, all, allWords) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
-  const suites = filterSuites(discoverSuites(), args.suites ?? process.env.BENCH_SUITES ?? '');
+  const discovered = discoverSuites();
+  if (discovered.length === 0) throw new Error('No benchmark suites found under src/main.');
+  const scoped = resolveScope(discovered, args.scope ?? process.env.BENCH_SCOPE ?? '');
+  const suites = scoped ?? filterSuites(discovered, args.suites ?? process.env.BENCH_SUITES ?? '');
+  const empty = suites.length === 0;
   const oses = pickList(args.os ?? process.env.BENCH_OS ?? '', ALL_OS, ['all', '*']);
   const tfms = pickList(args.tfms ?? process.env.BENCH_TFMS ?? '', ALL_TFMS, ['both', 'all', '*']);
   const job = (args.job ?? process.env.BENCH_JOB ?? 'short') || 'short';
   if (!JOBS.includes(job)) throw new Error('Unknown job "' + job + '". Allowed: ' + JOBS.join(', '));
-  if (suites.length === 0) throw new Error('No benchmark suites found under src/main.');
 
   const plan = {
     suites, tfms, job,
-    'run-ubuntu': oses.includes('ubuntu-latest'),
-    'run-macos': oses.includes('macos-latest'),
-    'run-windows': oses.includes('windows-latest'),
+    'run-ubuntu': !empty && oses.includes('ubuntu-latest'),
+    'run-macos': !empty && oses.includes('macos-latest'),
+    'run-windows': !empty && oses.includes('windows-latest'),
+    empty,
     legs: suites.length * tfms.length * oses.length,
   };
   // The planned matrix for scripts/ingest.mjs --plan: legs without an artifact become "missing" failures.
@@ -104,10 +118,12 @@ function main() {
     const lines = Object.entries(plan).map(([k, v]) => k + '=' + (typeof v === 'string' ? v : JSON.stringify(v)));
     fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join('\n') + '\n');
   }
+  if (empty) console.error('::notice::No benchmark suite is affected by this push; skipping all benchmark legs, ingest, commit and Pages.');
   if (process.env.GITHUB_STEP_SUMMARY) {
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,
       '### Benchmark plan\n\n' +
       '- Job: **' + job + '**\n- Suites (' + suites.length + '): ' + suites.map(s => '`' + s + '`').join(', ') + '\n' +
+      (empty ? '- **No suite is affected: no legs run and nothing is ingested, committed or deployed.**\n' : '') +
       '- Target frameworks: ' + tfms.join(', ') + '\n- Runners: ' + oses.join(', ') + '\n- Legs: ' + plan.legs + '\n');
   }
   console.log(JSON.stringify(plan, null, 2));

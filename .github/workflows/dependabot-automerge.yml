@@ -10,9 +10,10 @@ name: Dependabot auto-merge
 # through the API at that moment:
 #   * the triggering run is a successful pull_request run of ci.yml in this repository, by dependabot[bot],
 #     it is still on that attempt (no re-run started since), and it is the LATEST CI run for the head SHA;
-#   * that run's jobs (latest attempt) are exactly the six expected matrix jobs
+#   * that run's jobs (latest attempt) are exactly the cheap "changes" job plus the six expected matrix jobs
 #     test ({ubuntu,macos,windows}-latest, {net10.0,net11.0}) and every one completed with "success"
-#     (skipped, cancelled or missing jobs => no merge; a new CI job must be added to EXPECTED_JOBS below);
+#     (skipped, cancelled, failed, extra or missing jobs => no merge; a new CI job must be added to
+#     EXPECTED_JOBS below). "changes" scopes the test work (see ci.yml) but never removes a test job;
 #   * exactly one open, non-draft PR into master has that head SHA; it is authored by dependabot[bot],
 #     comes from a branch of this repository and contains exactly ONE commit (Dependabot's standard), which
 #     is that head SHA, authored by dependabot[bot] with a verified signature;
@@ -92,6 +93,7 @@ jobs:
           [[ "$RUN_ID" =~ ^[0-9]+$ && "$RUN_ATTEMPT" =~ ^[0-9]+$ && "$WORKFLOW_ID" =~ ^[0-9]+$ ]] || { echo "::error::unexpected run metadata"; exit 1; }
           skip() { echo "::notice::Not merging: $1"; exit 0; }
           EXPECTED_JOBS=(
+            'changes'
             'test (ubuntu-latest, net10.0)' 'test (ubuntu-latest, net11.0)'
             'test (macos-latest, net10.0)' 'test (macos-latest, net11.0)'
             'test (windows-latest, net10.0)' 'test (windows-latest, net11.0)'
@@ -111,11 +113,11 @@ jobs:
           latest=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs?head_sha=$HEAD_SHA&per_page=100" --jq '[.workflow_runs[].id] | max // 0')
           [ "$latest" = "$RUN_ID" ] || skip "run $RUN_ID is not the latest CI run for $HEAD_SHA (latest: $latest)"
 
-          # 3. Exactly the six expected matrix jobs ran (latest attempt) and all of them succeeded.
+          # 3. Exactly the "changes" job and the six expected matrix jobs ran (latest attempt) and all of them succeeded.
           jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[] | [.name, .status, (.conclusion // "-")] | @tsv' | LC_ALL=C sort)
           expected=$(printf '%s\tcompleted\tsuccess\n' "${EXPECTED_JOBS[@]}" | LC_ALL=C sort)
           echo "$jobs"
-          [ "$jobs" = "$expected" ] || skip "CI jobs are not exactly the six expected matrix jobs, all successful"
+          [ "$jobs" = "$expected" ] || skip "CI jobs are not exactly 'changes' plus the six expected matrix jobs, all successful"
 
           # 4. Exactly one open Dependabot PR into master whose head is this SHA, with exactly one commit.
           prs=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" --jq \
