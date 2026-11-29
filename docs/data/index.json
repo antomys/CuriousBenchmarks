@@ -1,34 +1,56 @@
 {
  "schema": 2,
- "updated": "2026-11-28T20:18:54.995Z",
- "latest": "20261128T185500Z_321c696",
+ "updated": "2026-11-29T00:44:28.046Z",
+ "latest": "20261128T234804Z_f669068_r46203326644a1",
  "suites": [
   "Benchmarks.CollectionSize",
-  "Benchmarks.Enum"
+  "Benchmarks.DynamicPredicateParser",
+  "Benchmarks.Enum",
+  "Benchmarks.Flattening",
+  "Benchmarks.GroupByVsDistinct",
+  "Benchmarks.Iterators",
+  "Benchmarks.QueryBuilder",
+  "Benchmarks.Serializers.Binary",
+  "Benchmarks.Serializers.Json",
+  "Benchmarks.SortArrayByArray",
+  "Benchmarks.Stopwatch",
+  "Benchmarks.String"
  ],
  "runs": [
   {
-   "id": "20261128T185500Z_321c696",
-   "file": "runs/20261128T185500Z_321c696.json",
-   "timestamp": "2026-11-28T18:55:00.000Z",
-   "sha": "321c696db39f50b6d29699b48bd80c536620695a",
-   "sha7": "321c696",
-   "ref": null,
-   "event": null,
-   "runId": null,
-   "runAttempt": null,
-   "runUrl": null,
-   "commitUrl": null,
+   "id": "20261128T234804Z_f669068_r46203326644a1",
+   "file": "runs/20261128T234804Z_f669068_r46203326644a1.json",
+   "timestamp": "2026-11-28T23:48:04.000Z",
+   "sha": "f669068ba5feb6b0df5fcb317aab1466b4a07a1e",
+   "sha7": "f669068",
+   "ref": "refs/heads/master",
+   "event": "push",
+   "runId": 46203326644,
+   "runAttempt": 1,
+   "runUrl": "https://github.com/antomys/CuriousBenchmarks/actions/runs/46203326644",
+   "commitUrl": "https://github.com/antomys/CuriousBenchmarks/commit/f669068ba5feb6b0df5fcb317aab1466b4a07a1e",
    "job": "short",
    "smoke": false,
    "superseded": null,
-   "sample": true,
-   "note": "Sample: real local BenchmarkDotNet run on a Windows laptop (Enum: short job, CollectionSize: dry job). Not CI data.",
+   "sample": false,
+   "note": null,
    "suites": [
     "Benchmarks.CollectionSize",
-    "Benchmarks.Enum"
+    "Benchmarks.DynamicPredicateParser",
+    "Benchmarks.Enum",
+    "Benchmarks.Flattening",
+    "Benchmarks.GroupByVsDistinct",
+    "Benchmarks.Iterators",
+    "Benchmarks.QueryBuilder",
+    "Benchmarks.Serializers.Binary",
+    "Benchmarks.Serializers.Json",
+    "Benchmarks.SortArrayByArray",
+    "Benchmarks.Stopwatch",
+    "Benchmarks.String"
    ],
    "os": [
+    "macos",
+    "ubuntu",
     "windows"
    ],
    "tfms": [
@@ -36,65 +58,20 @@
     "net11.0"
    ],
    "counts": {
-    "cases": 56,
-    "regressions": 9,
-    "improvements": 6,
-    "unchanged": 41,
-    "new": 0,
-    "unavailable": 0,
-    "allocRegressions": 0,
-    "allocImprovements": 13,
-    "legs": 4,
-    "plannedLegs": 4,
-    "failedLegs": 0,
-    "partialLegs": 0,
-    "missingLegs": 0,
-    "smokeLegs": 2
-   }
-  },
-  {
-   "id": "20261127T180000Z_321c696",
-   "file": "runs/20261127T180000Z_321c696.json",
-   "timestamp": "2026-11-27T18:00:00.000Z",
-   "sha": "321c696db39f50b6d29699b48bd80c536620695a",
-   "sha7": "321c696",
-   "ref": null,
-   "event": null,
-   "runId": null,
-   "runAttempt": null,
-   "runUrl": null,
-   "commitUrl": null,
-   "job": "short",
-   "smoke": false,
-   "superseded": null,
-   "sample": true,
-   "note": "Sample baseline: synthetic modification of the local run (some cases scaled by 0.75x or 1.3x, some allocations by 1.5x) so that deltas render.",
-   "suites": [
-    "Benchmarks.CollectionSize",
-    "Benchmarks.Enum"
-   ],
-   "os": [
-    "windows"
-   ],
-   "tfms": [
-    "net10.0",
-    "net11.0"
-   ],
-   "counts": {
-    "cases": 56,
+    "cases": 2646,
     "regressions": 0,
     "improvements": 0,
     "unchanged": 0,
-    "new": 56,
+    "new": 2646,
     "unavailable": 0,
     "allocRegressions": 0,
     "allocImprovements": 0,
-    "legs": 4,
-    "plannedLegs": 4,
+    "legs": 72,
+    "plannedLegs": 72,
     "failedLegs": 0,
     "partialLegs": 0,
     "missingLegs": 0,
-    "smokeLegs": 2
+    "smokeLegs": 0
    }
   }
  ]
