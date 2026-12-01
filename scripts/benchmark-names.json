@@ -1,0 +1,1123 @@
+{
+  "$comment": "Readable names for the dashboard, merged into data/catalog.json by scripts/benchmark-catalog.mjs. suite -> classes -> methods. A method's 'type' is the row label (the thing being compared, e.g. List<T>), 'op' groups rows that do the same job (rows with the same op and parameters are compared side by side), 'note' replaces the /// summary in the source card. 'compare' names the type column. 'params' renames BenchmarkDotNet parameters and their values. Keys must match the names BenchmarkDotNet reports. Keep the text short and plain.",
+  "suites": {
+    "Benchmarks.CollectionSize": {
+      "title": "Has-items checks",
+      "classes": {
+        "AnyLengthBenchmarks": {
+          "title": "Does the collection have items?",
+          "about": "Checks whether a collection has items with Any(), Length/Count > 0 and a property pattern, on a collection with items and on a null reference (the setup leaves the \"empty\" collections null).",
+          "compare": "Collection",
+          "params": {
+            "Size": {
+              "label": "Items"
+            }
+          },
+          "methods": {
+            "ArrayAnyEmpty": {
+              "type": "T[]",
+              "op": "Any(), null",
+              "note": "Runs x is not null && x.Any() on a null T[]. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "ListAnyEmpty": {
+              "type": "List<T>",
+              "op": "Any(), null",
+              "note": "Runs x is not null && x.Any() on a null List<T>. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "CollectionAnyEmpty": {
+              "type": "ICollection<T>",
+              "op": "Any(), null",
+              "note": "Runs x is not null && x.Any() on a null ICollection<T>. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "EnumerableAnyEmpty": {
+              "type": "IEnumerable<T>",
+              "op": "Any(), null",
+              "note": "Runs x is not null && x.Any() on a null IEnumerable<T>. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "ArrayAnyExists": {
+              "type": "T[]",
+              "op": "Any(), has items",
+              "note": "Calls LINQ Any() on an array with items."
+            },
+            "ListAnyExists": {
+              "type": "List<T>",
+              "op": "Any(), has items",
+              "note": "Calls LINQ Any() on a List<T> with items."
+            },
+            "CollectionAnyExists": {
+              "type": "ICollection<T>",
+              "op": "Any(), has items",
+              "note": "Calls LINQ Any() on an ICollection<T> with items."
+            },
+            "EnumerableAnyExists": {
+              "type": "IEnumerable<T>",
+              "op": "Any(), has items",
+              "note": "Calls LINQ Any() on an IEnumerable<T> with items."
+            },
+            "ArrayCountEmpty": {
+              "type": "T[]",
+              "op": "Length/Count > 0, null",
+              "note": "Runs x is not null && x.Length > 0 on a null T[]. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "ListCountEmpty": {
+              "type": "List<T>",
+              "op": "Length/Count > 0, null",
+              "note": "Runs x is not null && x.Count > 0 on a null List<T>. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "CollectionCountEmpty": {
+              "type": "ICollection<T>",
+              "op": "Length/Count > 0, null",
+              "note": "Runs x is not null && x.Count > 0 on a null ICollection<T>. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "EnumerableCountEmpty": {
+              "type": "IEnumerable<T>",
+              "op": "Length/Count > 0, null",
+              "note": "Runs x is not null && x.Count() > 0 on a null IEnumerable<T>. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "ArrayCountExists": {
+              "type": "T[]",
+              "op": "Length/Count > 0, has items",
+              "note": "Checks array.Length > 0 on an array with items."
+            },
+            "ListCountExists": {
+              "type": "List<T>",
+              "op": "Length/Count > 0, has items",
+              "note": "Checks list.Count > 0 on a List<T> with items."
+            },
+            "CollectionCountExists": {
+              "type": "ICollection<T>",
+              "op": "Length/Count > 0, has items",
+              "note": "Checks collection.Count > 0 on an ICollection<T> with items."
+            },
+            "EnumerableCountExists": {
+              "type": "IEnumerable<T>",
+              "op": "Length/Count > 0, has items",
+              "note": "Calls LINQ Count() > 0 on an IEnumerable<T> with items. Count() walks the whole sequence unless it can find a Count property."
+            },
+            "ArrayCountPatternEmpty": {
+              "type": "T[]",
+              "op": "Property pattern, null",
+              "note": "Runs x is { Length: > 0 } on a null T[]. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "ListCountPatternEmpty": {
+              "type": "List<T>",
+              "op": "Property pattern, null",
+              "note": "Runs x is { Count: > 0 } on a null List<T>. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "CollectionCountPatternEmpty": {
+              "type": "ICollection<T>",
+              "op": "Property pattern, null",
+              "note": "Runs x is { Count: > 0 } on a null ICollection<T>. The setup leaves this \"empty\" case null, so only the null check runs."
+            },
+            "ArrayCountPatternExists": {
+              "type": "T[]",
+              "op": "Property pattern, has items",
+              "note": "Uses the property pattern array is { Length: > 0 } on an array with items."
+            },
+            "ListCountPatternExists": {
+              "type": "List<T>",
+              "op": "Property pattern, has items",
+              "note": "Uses the property pattern list is { Count: > 0 } on a List<T> with items."
+            },
+            "CollectionCountPatternExists": {
+              "type": "ICollection<T>",
+              "op": "Property pattern, has items",
+              "note": "Uses the property pattern collection is { Count: > 0 } on an ICollection<T> with items."
+            }
+          },
+          "why": "Any() is the habit many people reach for, but on a T[], List<T> or ICollection<T> the Length or Count property already holds the answer. This shows what the LINQ call costs on each static type, and how much the IEnumerable<T> case loses when only Count() is available."
+        }
+      }
+    },
+    "Benchmarks.DynamicPredicateParser": {
+      "title": "Text predicate parsers",
+      "classes": {
+        "ParserBenchmarks": {
+          "title": "Parse a text filter and run it",
+          "about": "Parses the filter Id==\"id\"&&Number==123 into a compiled lambda and returns the first matching model from a list.",
+          "compare": "Parser",
+          "params": {
+            "GenerationSize": {
+              "label": "Items"
+            }
+          },
+          "methods": {
+            "DynamicCore": {
+              "type": "System.Linq.Dynamic.Core",
+              "note": "Parses the filter text with DynamicExpressionParser from System.Linq.Dynamic.Core, compiles it and returns the first matching item."
+            },
+            "PredicateParser": {
+              "type": "PredicateParser",
+              "note": "Parses the filter text with PredicateParser<T>.Parse, compiles it and returns the first matching item."
+            }
+          },
+          "why": "Filters typed by users or stored as text have to be parsed into an expression and compiled before they can run. Both libraries parse and compile on every call here, so this measures a filter that is not cached: System.Linq.Dynamic.Core, which supports a large expression language, against the smaller PredicateParser package."
+        }
+      }
+    },
+    "Benchmarks.Enum": {
+      "title": "Enum to string",
+      "classes": {
+        "EnumNameBenchmarks": {
+          "title": "Enum value to its name",
+          "about": "Three ways to turn an enum value into its name, for example TestEnum.First to \"First\".",
+          "compare": "Method",
+          "methods": {
+            "DefaultToString": {
+              "type": "value.ToString()",
+              "note": "Calls ToString() on the enum value."
+            },
+            "EnumGetName": {
+              "type": "Enum.GetName(value)",
+              "note": "Calls the generic Enum.GetName<TEnum>(value)."
+            },
+            "CustomGetName": {
+              "type": "Hand-written switch",
+              "note": "Calls a hand-written extension method: a switch expression that returns nameof(...) for each value."
+            }
+          },
+          "why": "Enum names end up in logs, JSON and UI text all the time. The built-in calls are convenient; a hand-written switch is what source generators for enums produce. This shows whether that extra code is still worth it on current .NET."
+        },
+        "EnumValueBenchmarks": {
+          "title": "Enum value to its number as a string",
+          "about": "Three ways to turn an enum value into its underlying number as text, for example TestEnum.First to \"1\".",
+          "compare": "Method",
+          "methods": {
+            "ToStringFormatD": {
+              "type": "value.ToString(\"D\")",
+              "note": "Calls ToString(\"D\") on the enum value."
+            },
+            "IntCastToString": {
+              "type": "((int)value).ToString()",
+              "note": "Casts the enum to int and calls ToString() on the int."
+            },
+            "ExternalMethodToString": {
+              "type": "Hand-written switch",
+              "note": "Calls a hand-written switch expression that returns the number as a byte, then ToString() on it."
+            }
+          },
+          "why": "Turning an enum into its number as text sounds trivial, but ToString(\"D\") goes through the general enum formatting path while a cast to int uses integer formatting. The hand-written switch shows the floor."
+        }
+      }
+    },
+    "Benchmarks.Flattening": {
+      "title": "Model flattening",
+      "classes": {
+        "FlatBenchmarks": {
+          "title": "Flatten a nested model",
+          "about": "Copies a model with a nested object into a Dictionary<string, string?> with one entry per field.",
+          "compare": "Method",
+          "methods": {
+            "ToFlatDirectModel": {
+              "type": "Hand-written mapping",
+              "note": "Adds each non-null property, including the nested ones, to a Dictionary<string, string?> by hand."
+            },
+            "ToFlatReflection": {
+              "type": "Reflection",
+              "note": "Walks the properties with reflection and adds them to a Dictionary<string, string?>."
+            }
+          },
+          "why": "Turning a nested object into key/value pairs (for query strings, form posts or logging) is often done with reflection to save typing. This puts a number on what that convenience costs against code written out by hand."
+        }
+      }
+    },
+    "Benchmarks.GroupByVsDistinct": {
+      "title": "GroupBy vs Distinct",
+      "classes": {
+        "DistinctGroupByBenchmarks": {
+          "title": "One result per unique key",
+          "about": "Removes duplicate InnerTestModelId keys from a list in three ways, then maps each unique key to the same InnerModel from a dictionary.",
+          "compare": "Method",
+          "params": {
+            "GenerationSize": {
+              "label": "Items"
+            }
+          },
+          "methods": {
+            "GroupByTake": {
+              "type": "GroupBy",
+              "note": "Groups the models by key with GroupBy, then selects one InnerModel per group."
+            },
+            "DistinctByTake": {
+              "type": "DistinctBy",
+              "note": "Keeps the first model per key with DistinctBy, then selects one InnerModel per model."
+            },
+            "DistinctTake": {
+              "type": "Select + Distinct",
+              "note": "Projects the keys with Select and removes duplicates with Distinct, then selects one InnerModel per key."
+            }
+          },
+          "why": "GroupBy is often used only to get one item per key, which builds a group for every key. DistinctBy (since .NET 6) and Select + Distinct do the same job with less bookkeeping. This shows the difference in time and memory."
+        }
+      }
+    },
+    "Benchmarks.Iterators": {
+      "title": "Loops and LINQ",
+      "classes": {
+        "IteratorBenchmarks": {
+          "title": "Sum a collection",
+          "about": "Adds up every number in a collection with different loops and LINQ methods, on arrays, lists and both of them seen through ICollection<int>.",
+          "compare": "Collection",
+          "params": {
+            "Size": {
+              "label": "Items"
+            }
+          },
+          "methods": {
+            "ForArray": {
+              "type": "int[]",
+              "op": "for loop",
+              "note": "Sums an int[] with a for loop over the indexes."
+            },
+            "ForeachArray": {
+              "type": "int[]",
+              "op": "foreach loop",
+              "note": "Sums an int[] with foreach."
+            },
+            "RefForeachArray": {
+              "type": "int[]",
+              "op": "foreach (ref)",
+              "note": "Sums an int[] with foreach over a span, reading each item by reference."
+            },
+            "SpanForArray": {
+              "type": "int[]",
+              "op": "AsSpan() + for",
+              "note": "Takes inputArray.AsSpan() for the loop bound, but the loop body reads inputArray[i], so this is effectively a plain for loop."
+            },
+            "LinqArray": {
+              "type": "int[]",
+              "op": "LINQ Aggregate",
+              "note": "Sums an int[] with LINQ Aggregate."
+            },
+            "SumArray": {
+              "type": "int[]",
+              "op": "LINQ Sum",
+              "note": "Sums an int[] with LINQ Sum."
+            },
+            "ForList": {
+              "type": "List<int>",
+              "op": "for loop",
+              "note": "Sums a List<int> with a for loop over the indexes."
+            },
+            "ForeachList": {
+              "type": "List<int>",
+              "op": "foreach loop",
+              "note": "Sums a List<int> with foreach."
+            },
+            "RefForeachList": {
+              "type": "List<int>",
+              "op": "foreach (ref)",
+              "note": "Sums a List<int> with foreach over CollectionsMarshal.AsSpan, reading each item by reference."
+            },
+            "SpanForList": {
+              "type": "List<int>",
+              "op": "AsSpan() + for",
+              "note": "Takes CollectionsMarshal.AsSpan(list) for the loop bound, but the loop body reads list[i], so this is effectively a plain for loop."
+            },
+            "LinqList": {
+              "type": "List<int>",
+              "op": "LINQ Aggregate",
+              "note": "Sums a List<int> with LINQ Aggregate."
+            },
+            "SumList": {
+              "type": "List<int>",
+              "op": "LINQ Sum",
+              "note": "Sums a List<int> with LINQ Sum."
+            },
+            "ForeachICollectionArray": {
+              "type": "int[] as ICollection<int>",
+              "op": "foreach loop",
+              "note": "Sums an int[] typed as ICollection<int> with foreach, so every step goes through the interface."
+            },
+            "LinqICollectionArray": {
+              "type": "int[] as ICollection<int>",
+              "op": "LINQ Aggregate",
+              "note": "Sums an int[] typed as ICollection<int> with LINQ Aggregate."
+            },
+            "SumICollectionArray": {
+              "type": "int[] as ICollection<int>",
+              "op": "LINQ Sum",
+              "note": "Sums an int[] typed as ICollection<int> with LINQ Sum."
+            },
+            "ForeachICollectionList": {
+              "type": "List<int> as ICollection<int>",
+              "op": "foreach loop",
+              "note": "Sums a List<int> typed as ICollection<int> with foreach, so every step goes through the interface."
+            },
+            "LinqICollectionList": {
+              "type": "List<int> as ICollection<int>",
+              "op": "LINQ Aggregate",
+              "note": "Sums a List<int> typed as ICollection<int> with LINQ Aggregate."
+            },
+            "SumICollectionList": {
+              "type": "List<int> as ICollection<int>",
+              "op": "LINQ Sum",
+              "note": "Sums a List<int> typed as ICollection<int> with LINQ Sum."
+            },
+            "For": {
+              "type": "for loop",
+              "op": "Serialize every model",
+              "compare": "Loop",
+              "note": "Serializes each model of a list to a string with a for loop and collects the results."
+            },
+            "ForArrayPool": {
+              "type": "for loop + ArrayPool",
+              "op": "Serialize every model",
+              "compare": "Loop",
+              "note": "Like the for loop, but collects the results in an array rented from ArrayPool."
+            },
+            "Foreach": {
+              "type": "foreach loop",
+              "op": "Serialize every model",
+              "compare": "Loop",
+              "note": "Serializes each model of a list to a string with foreach and collects the results."
+            },
+            "Linq": {
+              "type": "LINQ Select",
+              "op": "Serialize every model",
+              "compare": "Loop",
+              "note": "Serializes each model of a list with LINQ Select."
+            },
+            "Yield": {
+              "type": "yield return",
+              "op": "Serialize every model",
+              "compare": "Loop",
+              "note": "Serializes each model of a list in an iterator method with yield return."
+            }
+          },
+          "why": "How you loop decides whether the JIT can remove bounds checks and avoid interface calls. Summing numbers is cheap enough that the loop itself dominates, so the differences between for, foreach, spans and LINQ, and between concrete types and ICollection<int>, show up clearly."
+        }
+      }
+    },
+    "Benchmarks.QueryBuilder": {
+      "title": "URLs and query strings",
+      "classes": {
+        "QueryBuilderBenchmarks": {
+          "title": "Build a URL query string",
+          "about": "Appends key=value pairs, escaped, to a URL as ?a=1&b=2.",
+          "compare": "Method",
+          "params": {
+            "QueryCount": {
+              "label": "Pairs"
+            }
+          },
+          "methods": {
+            "QueryDictionary": {
+              "type": "QueryHelpers.AddQueryString",
+              "note": "Uses QueryHelpers.AddQueryString from ASP.NET Core with a Dictionary<string, string>."
+            },
+            "QueryAspNetCore": {
+              "type": "ASP.NET Core QueryBuilder",
+              "note": "Fills Microsoft.AspNetCore.Http.Extensions.QueryBuilder and appends its ToString()."
+            },
+            "QueryFormUrlEncodedContent": {
+              "type": "FormUrlEncodedContent",
+              "note": "Writes the pairs into a FormUrlEncodedContent and reads it back as a string."
+            },
+            "QueryNvcStringBuilder": {
+              "type": "NameValueCollection + StringBuilder",
+              "note": "Loops over a NameValueCollection and appends to a new StringBuilder."
+            },
+            "QueryNvcStaticStringBuilder": {
+              "type": "NameValueCollection + shared StringBuilder",
+              "note": "Loops over a NameValueCollection and appends to one StringBuilder kept in a static field."
+            },
+            "QueryCustomBuilder": {
+              "type": "Custom builder class",
+              "note": "A list of pairs whose ToString() measures the escaped length, then writes the query into one buffer: stackalloc when small, ArrayPool otherwise."
+            },
+            "QueryValueStringBuilder": {
+              "type": "ValueStringBuilder",
+              "note": "A copy of ASP.NET Core QueryBuilder that writes into a ValueStringBuilder (starts empty, grows into ArrayPool buffers) and escapes with UrlEncoder."
+            },
+            "LinqSelectJoin": {
+              "type": "LINQ Select + string.Join",
+              "note": "Escapes each pair with LINQ Select and joins them with string.Join."
+            },
+            "LinqQueryAggregate": {
+              "type": "LINQ Aggregate",
+              "note": "Concatenates the escaped pairs with LINQ Aggregate."
+            },
+            "QueryConcatString": {
+              "type": "string += in a loop",
+              "note": "Concatenates the escaped pairs with += in a foreach loop."
+            },
+            "QueryStringCreateConcat": {
+              "type": "string.Create per pair + +=",
+              "note": "Builds each pair with string.Create and concatenates the pairs with +=."
+            },
+            "QueryStringCreate": {
+              "type": "One char buffer (stack or ArrayPool)",
+              "note": "Measures the escaped length first, then writes the whole query into one buffer: stackalloc when small, ArrayPool otherwise."
+            },
+            "QueryStringCreateStack": {
+              "type": "One char buffer, custom dictionary",
+              "note": "Same as the single buffer, but reads the pairs from the repository's own QueryDictionary type."
+            },
+            "LinqQuerySpanVer2": {
+              "type": "One char buffer incl. URL",
+              "note": "Writes the URL and the query into one buffer and creates the string once, reading from the custom QueryDictionary."
+            }
+          },
+          "why": "Every HTTP client call with parameters builds a query string. The framework helpers are easy to use; string concatenation is easy to write; a single buffer written once is the most work to write. This shows which costs are worth avoiding as the number of pairs grows."
+        },
+        "UriCombineBenchmarks": {
+          "title": "Join a base URL and a path",
+          "about": "Combines a base address and a relative path into a System.Uri, starting from either a Uri or a string.",
+          "compare": "Base address as",
+          "methods": {
+            "UriSpan": {
+              "type": "System.Uri",
+              "op": "Span + string.Create",
+              "note": "Starts from a Uri and writes both parts into one string with string.Create."
+            },
+            "StringUriSpan": {
+              "type": "string",
+              "op": "Span + string.Create",
+              "note": "Starts from a string and writes both parts into one string with string.Create."
+            },
+            "UriCombine": {
+              "type": "System.Uri",
+              "op": "Trim + interpolation",
+              "note": "Starts from a Uri, trims the slashes and joins the parts with string interpolation."
+            },
+            "StringUriCombine": {
+              "type": "string",
+              "op": "Trim + interpolation",
+              "note": "Starts from a string, trims the slashes and joins the parts with string interpolation."
+            },
+            "UriAppend": {
+              "type": "System.Uri",
+              "op": "Append",
+              "note": "Fixes the slash between the parts, then calls new Uri(baseUri, path)."
+            },
+            "StringUriAppend": {
+              "type": "string",
+              "op": "Append",
+              "note": "Fixes the slash between the parts and passes the interpolated string to new Uri."
+            },
+            "UriBuilderTryCreate": {
+              "type": "System.Uri",
+              "op": "Uri.TryCreate / UriBuilder",
+              "note": "Starts from a Uri and combines the parts with Uri.TryCreate."
+            },
+            "StringUriBuilderTryCreate": {
+              "type": "string",
+              "op": "Uri.TryCreate / UriBuilder",
+              "note": "Starts from a string and combines the parts with UriBuilder."
+            },
+            "NewUri": {
+              "type": "System.Uri",
+              "op": "new Uri(base, path)",
+              "note": "Calls the new Uri(baseUri, relativePath) constructor."
+            },
+            "UriFastAppend": {
+              "type": "System.Uri",
+              "op": "Slash check + concatenation",
+              "note": "Reads AbsoluteUri once, adds or drops a slash between the parts and passes the concatenated string to new Uri."
+            },
+            "StringUriCombineCached": {
+              "type": "string",
+              "op": "Slash check + concatenation",
+              "note": "Adds or drops a slash between the parts and passes the concatenated string to new Uri."
+            },
+            "StringUriSwitch": {
+              "type": "string",
+              "op": "Replace \\ and trim slashes",
+              "note": "Replaces backslashes with slashes, trims the slashes at the join and passes the interpolated string to new Uri."
+            }
+          },
+          "why": "Joining a base address and a path is easy to get wrong with slashes, so people write helpers. The helpers differ in whether they start from a Uri or a string and how much they let Uri do. Every variant ends by creating a Uri, so the difference is the work before that."
+        }
+      }
+    },
+    "Benchmarks.Serializers.Binary": {
+      "title": "Binary serializers",
+      "classes": {
+        "SerializationBenchmark": {
+          "title": "Binary serialization",
+          "about": "Writes a list of simple models to bytes with each library.",
+          "compare": "Library",
+          "params": {
+            "CollectionSize": {
+              "label": "Models"
+            }
+          },
+          "methods": {
+            "MemoryPack": {
+              "type": "MemoryPack",
+              "note": "Serializes the models with MemoryPackSerializer."
+            },
+            "MessagePack": {
+              "type": "MessagePack-CSharp",
+              "note": "Serializes the models with MessagePackSerializer."
+            },
+            "MsgPackLight": {
+              "type": "MsgPack.Light",
+              "note": "Serializes the models with MsgPack.Light."
+            },
+            "Protobuf": {
+              "type": "protobuf-net",
+              "note": "Serializes the models with protobuf-net."
+            },
+            "ZeroFormatter": {
+              "type": "ZeroFormatter",
+              "note": "Serializes the models with ZeroFormatter."
+            },
+            "FlatBuffers": {
+              "type": "FlatBuffers",
+              "note": "Writes the models into a FlatBuffers buffer in input order."
+            }
+          },
+          "why": "Writing the same list of models with each binary library shows the raw speed and the memory each one allocates. Message size is not measured here."
+        },
+        "DeserializationBenchmark": {
+          "title": "Binary deserialization",
+          "about": "Reads a list of simple models back from bytes with each library.",
+          "compare": "Library",
+          "params": {
+            "CollectionSize": {
+              "label": "Models"
+            }
+          },
+          "methods": {
+            "MemoryPack": {
+              "type": "MemoryPack",
+              "note": "Deserializes the models with MemoryPackSerializer."
+            },
+            "MessagePack": {
+              "type": "MessagePack-CSharp",
+              "note": "Deserializes the models with MessagePackSerializer."
+            },
+            "MsgPackLight": {
+              "type": "MsgPack.Light",
+              "note": "Deserializes with MsgPack.Light, reading the bytes written by MessagePack-CSharp."
+            },
+            "Protobuf": {
+              "type": "protobuf-net",
+              "note": "Deserializes the models with protobuf-net."
+            },
+            "ZeroFormatter": {
+              "type": "ZeroFormatter",
+              "note": "Deserializes the models with ZeroFormatter."
+            },
+            "FlatBuffers": {
+              "type": "FlatBuffers",
+              "note": "Only opens the FlatBuffers root table. It does not build model objects, so it is not a like-for-like comparison."
+            }
+          },
+          "why": "Binary formats are picked for speed and size, but the libraries differ a lot in how they read data back. The same models are read by each library. FlatBuffers reads lazily, so its numbers are not like-for-like."
+        }
+      }
+    },
+    "Benchmarks.Serializers.Json": {
+      "title": "JSON serializers",
+      "classes": {
+        "SerializationBenchmark": {
+          "title": "JSON serialization",
+          "about": "Writes a list of simple models to JSON with each library, once to a string and once to UTF-8 bytes.",
+          "compare": "Library",
+          "params": {
+            "CollectionSize": {
+              "label": "Models"
+            }
+          },
+          "methods": {
+            "SystemTextJsonString": {
+              "type": "System.Text.Json",
+              "op": "To a string",
+              "note": "JsonSerializer.Serialize to a string, reflection-based."
+            },
+            "SystemTextJsonByte": {
+              "type": "System.Text.Json",
+              "op": "To UTF-8 bytes",
+              "note": "JsonSerializer.SerializeToUtf8Bytes, reflection-based."
+            },
+            "SystemTextJsonSourceGenString": {
+              "type": "System.Text.Json (source gen)",
+              "op": "To a string",
+              "note": "JsonSerializer with a source-generated JsonSerializerContext, to a string."
+            },
+            "SystemTextJsonSourceGenByte": {
+              "type": "System.Text.Json (source gen)",
+              "op": "To UTF-8 bytes",
+              "note": "JsonSerializer with a source-generated JsonSerializerContext, to UTF-8 bytes."
+            },
+            "JsonSrcGenString": {
+              "type": "JsonSrcGen",
+              "op": "To a string",
+              "note": "The JsonSrcGen source generator, to a string."
+            },
+            "JsonSrcGenByte": {
+              "type": "JsonSrcGen",
+              "op": "To UTF-8 bytes",
+              "note": "The JsonSrcGen source generator, to UTF-8 bytes."
+            },
+            "NewtonsoftString": {
+              "type": "Newtonsoft.Json",
+              "op": "To a string",
+              "note": "JsonConvert.SerializeObject to a string."
+            },
+            "NewtonsoftBytes": {
+              "type": "Newtonsoft.Json",
+              "op": "To UTF-8 bytes",
+              "note": "Serializes to a string with JsonConvert.SerializeObject, then encodes it to UTF-8."
+            },
+            "JilString": {
+              "type": "Jil",
+              "op": "To a string",
+              "note": "Jil JSON.Serialize to a string."
+            },
+            "JilBytes": {
+              "type": "Jil",
+              "op": "To UTF-8 bytes",
+              "note": "Serializes to a StringWriter with Jil, then encodes the text to UTF-8."
+            },
+            "NetJsonString": {
+              "type": "NetJSON",
+              "op": "To a string",
+              "note": "NetJSON to a string."
+            },
+            "NetJsonByte": {
+              "type": "NetJSON",
+              "op": "To UTF-8 bytes",
+              "note": "Serializes to a StringWriter with NetJSON, then encodes the text to UTF-8."
+            },
+            "ServiceStackString": {
+              "type": "ServiceStack.Text",
+              "op": "To a string",
+              "note": "ServiceStack.Text JsonSerializer to a string."
+            },
+            "ServiceStackByte": {
+              "type": "ServiceStack.Text",
+              "op": "To UTF-8 bytes",
+              "note": "Serializes to a StringWriter with ServiceStack.Text, then encodes the text to UTF-8."
+            },
+            "SpanJsonString": {
+              "type": "SpanJson",
+              "op": "To a string",
+              "note": "SpanJson to a string."
+            },
+            "SpanJsonByte": {
+              "type": "SpanJson",
+              "op": "To UTF-8 bytes",
+              "note": "SpanJson, producing UTF-8 bytes."
+            },
+            "Utf8JsonString": {
+              "type": "Utf8Json",
+              "op": "To a string",
+              "note": "Serializes to UTF-8 bytes with Utf8Json, then decodes them to a string."
+            },
+            "Utf8JsonByte": {
+              "type": "Utf8Json",
+              "op": "To UTF-8 bytes",
+              "note": "Utf8Json, producing UTF-8 bytes."
+            }
+          },
+          "why": "The writing side of the JSON comparison. Writing straight to UTF-8 avoids building a string; libraries that only write text pay for an extra encode, which shows in the bytes rows."
+        },
+        "DeserializationBenchmark": {
+          "title": "JSON deserialization",
+          "about": "Reads a list of simple models back from JSON with each library, once from a string and once from UTF-8 bytes.",
+          "compare": "Library",
+          "params": {
+            "CollectionSize": {
+              "label": "Models"
+            }
+          },
+          "methods": {
+            "SystemTextJsonString": {
+              "type": "System.Text.Json",
+              "op": "From a string",
+              "note": "JsonSerializer.Deserialize from a string, reflection-based."
+            },
+            "SystemTextJsonByte": {
+              "type": "System.Text.Json",
+              "op": "From UTF-8 bytes",
+              "note": "JsonSerializer.Deserialize from UTF-8 bytes, reflection-based."
+            },
+            "SystemTextJsonSourceGenString": {
+              "type": "System.Text.Json (source gen)",
+              "op": "From a string",
+              "note": "JsonSerializer with a source-generated JsonSerializerContext, from a string."
+            },
+            "SystemTextJsonSourceGenByte": {
+              "type": "System.Text.Json (source gen)",
+              "op": "From UTF-8 bytes",
+              "note": "JsonSerializer with a source-generated JsonSerializerContext, from UTF-8 bytes."
+            },
+            "JsonSrcGenString": {
+              "type": "JsonSrcGen",
+              "op": "From a string",
+              "note": "The JsonSrcGen source generator, from a string."
+            },
+            "JsonSrcGenByte": {
+              "type": "JsonSrcGen",
+              "op": "From UTF-8 bytes",
+              "note": "The JsonSrcGen source generator, from UTF-8 bytes."
+            },
+            "NewtonsoftString": {
+              "type": "Newtonsoft.Json",
+              "op": "From a string",
+              "note": "JsonConvert.DeserializeObject from a string."
+            },
+            "NewtonsoftBytes": {
+              "type": "Newtonsoft.Json",
+              "op": "From UTF-8 bytes",
+              "note": "Decodes the bytes to a string, then calls JsonConvert.DeserializeObject."
+            },
+            "JilString": {
+              "type": "Jil",
+              "op": "From a string",
+              "note": "Jil JSON.Deserialize from a string."
+            },
+            "JilBytes": {
+              "type": "Jil",
+              "op": "From UTF-8 bytes",
+              "note": "Decodes the bytes to a string, then calls Jil JSON.Deserialize."
+            },
+            "NetJsonString": {
+              "type": "NetJSON",
+              "op": "From a string",
+              "note": "NetJSON from a string."
+            },
+            "NetJsonByte": {
+              "type": "NetJSON",
+              "op": "From UTF-8 bytes",
+              "note": "Decodes the bytes to a string, then calls NetJSON."
+            },
+            "ServiceStackString": {
+              "type": "ServiceStack.Text",
+              "op": "From a string",
+              "note": "ServiceStack.Text JsonSerializer from a string."
+            },
+            "ServiceStackByte": {
+              "type": "ServiceStack.Text",
+              "op": "From UTF-8 bytes",
+              "note": "Decodes the bytes to a string, then calls ServiceStack.Text JsonSerializer.DeserializeFromSpan."
+            },
+            "SpanJsonString": {
+              "type": "SpanJson",
+              "op": "From a string",
+              "note": "SpanJson from a string."
+            },
+            "SpanJsonByte": {
+              "type": "SpanJson",
+              "op": "From UTF-8 bytes",
+              "note": "SpanJson from UTF-8 bytes."
+            },
+            "Utf8JsonString": {
+              "type": "Utf8Json",
+              "op": "From a string",
+              "note": "Utf8Json from a string."
+            },
+            "Utf8JsonByte": {
+              "type": "Utf8Json",
+              "op": "From UTF-8 bytes",
+              "note": "Utf8Json from UTF-8 bytes."
+            }
+          },
+          "why": "JSON parsing is on the hot path of most web services. This compares the common libraries, reflection against source generation in System.Text.Json, and reading from a string against reading from UTF-8 bytes. The bytes case matters because network data arrives as bytes, and libraries without a bytes API pay for a decode first."
+        }
+      }
+    },
+    "Benchmarks.SortArrayByArray": {
+      "title": "Sort by another array",
+      "classes": {
+        "SortBenchmarks": {
+          "title": "Sort models by a list of IDs",
+          "about": "Orders an array of models so that their IDs follow the order of a second, shuffled array of IDs.",
+          "compare": "Method",
+          "params": {
+            "Size": {
+              "label": "Models"
+            }
+          },
+          "methods": {
+            "OrderV1": {
+              "type": "Distinct + ToDictionary, then OrderBy",
+              "note": "Builds an ID-to-position dictionary with Distinct, Select and ToDictionary, then sorts with OrderBy on that position."
+            },
+            "OrderV1Improved": {
+              "type": "Span loop into Dictionary, then OrderBy",
+              "note": "Fills a pre-sized ID-to-position dictionary in a span loop, then sorts with OrderBy on that position."
+            },
+            "OrderV2": {
+              "type": "OrderBy Array.IndexOf",
+              "note": "Sorts with OrderBy, looking up each model's position with Array.IndexOf."
+            },
+            "OrderV3": {
+              "type": "Nested loops into a List",
+              "note": "For every ID, scans all models and adds the match to a List."
+            },
+            "OrderV3Improved": {
+              "type": "Nested loops into a sized List",
+              "note": "Same nested loops, with the List created at its final size."
+            },
+            "OrderV4": {
+              "type": "Span.Sort with a comparison",
+              "note": "Sorts the array in place with Span.Sort and a comparison that looks up both IDs with IndexOf. The setup runs once, so after the first call it sorts an array that is already in order."
+            }
+          },
+          "why": "Putting records in the order of a list of IDs (for example after a search returns ranked IDs) is a common chore. The obvious versions are quadratic or call IndexOf for each comparison; a lookup dictionary makes it linear. This shows where that starts to matter."
+        }
+      }
+    },
+    "Benchmarks.Stopwatch": {
+      "title": "Elapsed time",
+      "classes": {
+        "TimeBenchmarks": {
+          "title": "Measure elapsed time",
+          "about": "Two ways to measure how long something took.",
+          "compare": "Method",
+          "methods": {
+            "Old": {
+              "type": "Stopwatch.StartNew().Elapsed",
+              "note": "Creates a Stopwatch object with StartNew() and reads Elapsed."
+            },
+            "New": {
+              "type": "Stopwatch.GetElapsedTime(timestamp)",
+              "note": "Reads a timestamp with Stopwatch.GetTimestamp() and passes it to GetElapsedTime. No object is created."
+            }
+          },
+          "why": "Timing code with Stopwatch.StartNew() allocates an object every time. Stopwatch.GetElapsedTime (since .NET 7) does the same with two timestamps and no allocation, which matters in code that times every request."
+        }
+      }
+    },
+    "Benchmarks.String": {
+      "title": "String work",
+      "classes": {
+        "ContainsCharBenchmarks": {
+          "title": "Does a string contain a character?",
+          "about": "Searches a string for one character that is there and for one that is not.",
+          "compare": "Method",
+          "methods": {
+            "IndexOfExists": {
+              "type": "IndexOf(c) != -1",
+              "op": "Character is present",
+              "note": "Calls string.IndexOf(char) and compares the result with -1."
+            },
+            "ContainsExists": {
+              "type": "Contains(c)",
+              "op": "Character is present",
+              "note": "Calls string.Contains(char)."
+            },
+            "ContainsCustomExists": {
+              "type": "Custom loop with a predicate",
+              "op": "Character is present",
+              "note": "Loops over the characters and tests each one with a lambda."
+            },
+            "IndexOfNotExists": {
+              "type": "IndexOf(c) != -1",
+              "op": "Character is absent",
+              "note": "Calls string.IndexOf(char) for a character that is not there."
+            },
+            "ContainsNotExists": {
+              "type": "Contains(c)",
+              "op": "Character is absent",
+              "note": "Calls string.Contains(char) for a character that is not there."
+            },
+            "ContainsCustomNotExists": {
+              "type": "Custom loop with a predicate",
+              "op": "Character is absent",
+              "note": "Loops over the characters and tests each one with a lambda, for a character that is not there."
+            }
+          },
+          "why": "IndexOf(c) != -1 is an old idiom from before string.Contains(char) existed. Both are vectorized now; a hand-written loop with a delegate shows what giving that up costs, both when the character is found and when the whole string has to be searched."
+        },
+        "SingleDashStringBenchmarks": {
+          "title": "Join two strings with a dash",
+          "about": "Joins two strings with \" - \". All three services currently call string.Join.",
+          "compare": "Method",
+          "params": {
+            "IsStack": {
+              "label": "String length",
+              "values": {
+                "True": "65-100 chars",
+                "False": "5-20 chars"
+              }
+            }
+          },
+          "methods": {
+            "DashFormatRegex": {
+              "type": "RegexStringService",
+              "note": "Joins the two strings with string.Join(\" - \", …)."
+            },
+            "DashFormatArrayPool": {
+              "type": "ArrayPoolStringService",
+              "note": "Calls ArrayPoolStringService.ToDashFormat on the two strings. Today this is the same string.Join call as the other two variants, so differences are noise."
+            },
+            "DashFormatSpanOwner": {
+              "type": "SpanOwnerStringService",
+              "note": "Calls SpanOwnerStringService.ToDashFormat on the two strings. Today this is the same string.Join call as the other two variants, so differences are noise."
+            }
+          },
+          "why": "The single-pair version of the dash join. All three services currently call string.Join, so the spread between rows is a measure of noise."
+        },
+        "DashStringBenchmarks": {
+          "title": "Join many string pairs with a dash",
+          "about": "Joins each pair of strings in a list with \" - \". All three services currently call string.Join.",
+          "compare": "Method",
+          "params": {
+            "IsStack": {
+              "label": "String length",
+              "values": {
+                "True": "5-20 chars",
+                "False": "40-100 chars"
+              }
+            },
+            "Values": {
+              "label": "Pairs"
+            }
+          },
+          "methods": {
+            "DashFormatRegex": {
+              "type": "RegexStringService",
+              "note": "Joins each pair with string.Join(\" - \", …)."
+            },
+            "DashFormatArrayPool": {
+              "type": "ArrayPoolStringService",
+              "note": "Calls ArrayPoolStringService.ToDashFormat on each pair. Today this is the same string.Join call as the other two variants, so differences are noise."
+            },
+            "DashFormatSpanOwner": {
+              "type": "SpanOwnerStringService",
+              "note": "Calls SpanOwnerStringService.ToDashFormat on each pair. Today this is the same string.Join call as the other two variants, so differences are noise."
+            }
+          },
+          "why": "Meant to compare string.Join against hand-written buffers for joining strings. All three services currently call string.Join, so this group mainly shows how much the numbers move by noise alone."
+        },
+        "SingleLinkStringBenchmarks": {
+          "title": "Turn two strings into a URL slug",
+          "about": "Joins two strings and turns them into a URL slug.",
+          "compare": "Method",
+          "params": {
+            "IsStack": {
+              "label": "String length",
+              "values": {
+                "True": "65-100 chars",
+                "False": "5-20 chars"
+              }
+            }
+          },
+          "methods": {
+            "LinkFormatRegex": {
+              "type": "Regex",
+              "note": "Joins the two strings with \"-\", then removes characters other than letters, digits and spaces with three regular expressions. Keeps the original case."
+            },
+            "LinkFormatArrayPool": {
+              "type": "ArrayPool buffer",
+              "note": "Writes the lower-case slug into a stack buffer when it fits in 63 chars, otherwise into a char buffer rented from ArrayPool."
+            },
+            "LinkFormatSpanOwner": {
+              "type": "SpanOwner buffer",
+              "note": "Writes the lower-case slug into a stack buffer when it fits in 63 chars, otherwise into a SpanOwner<char> buffer from CommunityToolkit.HighPerformance."
+            }
+          },
+          "why": "The single-pair version of the slug comparison. Short inputs fit in a stack buffer, longer ones need a pooled one, which is why the string length parameter is there."
+        },
+        "LinkStringBenchmarks": {
+          "title": "Turn many string pairs into URL slugs",
+          "about": "Turns each pair of strings in a list into a URL slug.",
+          "compare": "Method",
+          "params": {
+            "IsStack": {
+              "label": "String length",
+              "values": {
+                "True": "5-20 chars",
+                "False": "40-100 chars"
+              }
+            },
+            "Values": {
+              "label": "Pairs"
+            }
+          },
+          "methods": {
+            "LinkFormatRegex": {
+              "type": "Regex",
+              "note": "Joins each pair with \"-\", then removes characters other than letters, digits and spaces with three regular expressions. Keeps the original case."
+            },
+            "LinkFormatArrayPool": {
+              "type": "ArrayPool buffer",
+              "note": "Writes the lower-case slug into a stack buffer when it fits in 63 chars, otherwise into a char buffer rented from ArrayPool."
+            },
+            "LinkFormatSpanOwner": {
+              "type": "SpanOwner buffer",
+              "note": "Writes the lower-case slug into a stack buffer when it fits in 63 chars, otherwise into a SpanOwner<char> buffer from CommunityToolkit.HighPerformance."
+            }
+          },
+          "why": "Slugs are built for URLs and file names, often in bulk. Regular expressions are the quick way to write one; a single pass into a stack or pooled buffer avoids the intermediate strings. Note that the regex version keeps the original case and the buffer versions lower-case."
+        },
+        "GenerationBenchmarks": {
+          "title": "Generate a random string",
+          "about": "Builds a random string of letters and digits of the given length from a cryptographic random generator.",
+          "compare": "Method",
+          "params": {
+            "GenSize": {
+              "label": "Length"
+            }
+          },
+          "methods": {
+            "OriginalRandom": {
+              "type": "Original (string.Create)",
+              "note": "Takes 4 random bytes per character and writes the characters with string.Create."
+            },
+            "HashSetRandom": {
+              "type": "StringBuilder, unbiased",
+              "note": "Appends characters to a StringBuilder, 128 random bytes at a time, and skips bytes that would make some characters more likely. The HashSet only copies the alphabet."
+            },
+            "ArrayPoolRandom": {
+              "type": "ArrayPool buffer",
+              "note": "One random byte per character, written to a stack buffer up to 64 chars, otherwise to a char buffer rented from ArrayPool."
+            },
+            "SpanOwnerRandom": {
+              "type": "SpanOwner buffer",
+              "note": "One random byte per character, written to a stack buffer up to 64 chars, otherwise to a SpanOwner<char> buffer from CommunityToolkit.HighPerformance."
+            },
+            "CryptoMlkPwger": {
+              "type": "MlkPwgen library",
+              "note": "Calls PasswordGenerator.Generate from the MlkPwgen package."
+            }
+          },
+          "why": "Random tokens and IDs are generated in many request paths. The versions differ in how many random bytes they draw per character, whether they avoid bias, and where they put the buffer, which changes both time and allocations."
+        },
+        "InterpolationBenchmarks": {
+          "title": "Combine two values into a string",
+          "about": "Formats two values into one string for every model in a list.",
+          "compare": "Method",
+          "params": {
+            "OperationsCount": {
+              "label": "Strings"
+            }
+          },
+          "methods": {
+            "Interpolate": {
+              "type": "$\"{a}{b}\"",
+              "note": "String interpolation."
+            },
+            "Format": {
+              "type": "string.Format",
+              "note": "string.Format with a composite format string."
+            },
+            "Concat": {
+              "type": "string.Concat",
+              "note": "string.Concat of the two values."
+            },
+            "Create": {
+              "type": "string.Create",
+              "note": "string.Create, copying both values into the new string's buffer."
+            },
+            "StringBuilderAppend": {
+              "type": "new StringBuilder",
+              "note": "Appends both values to a new StringBuilder."
+            },
+            "StaticStringBuilderAppend": {
+              "type": "Shared StringBuilder",
+              "note": "Appends both values to one StringBuilder kept in a static field."
+            }
+          },
+          "why": "Combining two strings has many spellings. Since C# 10, interpolation compiles to a handler that avoids boxing and extra copies, so the old advice to prefer string.Concat or a StringBuilder may no longer hold."
+        }
+      }
+    }
+  }
+}

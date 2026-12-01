@@ -621,10 +621,68 @@ export function catalogFromSources(files, repoPrefix = 'src/main') {
   return { schema: 1, repo: 'https://github.com/antomys/CuriousBenchmarks', ref: 'master', suites };
 }
 
-/** Builds the catalog from a directory of C# projects (default src/main). */
-export function buildCatalog(srcDir = path.join(ROOT, 'src', 'main'), repoPrefix = 'src/main') {
+// ------------------------------------------------------------------ curated names
+
+export const NAMES_FILE = path.join(ROOT, 'scripts', 'benchmark-names.json');
+
+/** The curated names (scripts/benchmark-names.json); null when the file is missing or unreadable. */
+export function loadNames(file = NAMES_FILE) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') console.error('catalog: names skipped: ' + e.message); return null; }
+}
+
+const text = (x, max) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, max) : null);
+
+/**
+ * Merges the curated names into a catalog (in place) and returns it. A method's title becomes
+ * "type · op" (or just type), its note replaces the parsed /// summary, and type/op/compare are kept so the
+ * dashboard can group rows that do the same job. Class title/about/compare/params and the suite title are copied.
+ * Entries that do not exist in the catalog are ignored; see namesProblems() for coverage.
+ */
+export function applyNames(catalog, names) {
+  if (!names || !names.suites) return catalog;
+  for (const [suite, sn] of Object.entries(names.suites)) {
+    const classes = catalog.suites[suite];
+    if (!classes || !sn) continue;
+    if (text(sn.title, 80)) (catalog.suiteTitles = catalog.suiteTitles || {})[suite] = text(sn.title, 80);
+    for (const [cn, c] of Object.entries(sn.classes || {})) {
+      const cls = classes[cn];
+      if (!cls || !c) continue;
+      if (text(c.title, 120)) cls.title = text(c.title, 120);
+      if (text(c.about, 400)) cls.about = text(c.about, 400);
+      if (text(c.why, 600)) cls.why = text(c.why, 600);
+      if (text(c.compare, 40)) cls.compare = text(c.compare, 40);
+      if (c.params && typeof c.params === 'object') cls.params = c.params;
+      // the dashboard orders rows by the catalog's method order: put the curated order first, the rest after
+      const curated = Object.keys(c.methods || {}).filter(mn => cls.methods[mn]);
+      const ordered = {};
+      for (const mn of curated.concat(Object.keys(cls.methods).filter(mn => !curated.includes(mn)))) ordered[mn] = cls.methods[mn];
+      cls.methods = ordered;
+      for (const [mn, m] of Object.entries(c.methods || {})) {
+        const e = cls.methods[mn];
+        if (!e || !m) continue;
+        const type = text(m.type, 80), op = text(m.op, 80);
+        if (!type) continue;
+        e.type = type;
+        if (op) e.op = op;
+        if (text(m.compare, 40)) e.compare = text(m.compare, 40);
+        e.title = op ? type + ' · ' + op : type;
+        if (text(m.note, 400)) e.summary = text(m.note, 400);
+      }
+    }
+  }
+  return catalog;
+}
+
+/** Benchmarks (suite|class|method keys) that have no curated type in names. */
+export function namesProblems(names, keys) {
+  const ok = k => { const [s, c, m] = k.split('|'); const e = names && names.suites && names.suites[s] && names.suites[s].classes && names.suites[s].classes[c]; return !!(e && e.methods && e.methods[m] && text(e.methods[m].type, 80)); };
+  return keys.filter(k => !ok(k));
+}
+
+/** Builds the catalog from a directory of C# projects (default src/main), with the curated names merged in. */
+export function buildCatalog(srcDir = path.join(ROOT, 'src', 'main'), repoPrefix = 'src/main', names = loadNames()) {
   const files = walkCs(srcDir, '', []).map(f => ({ path: f.rel, text: fs.readFileSync(f.abs, 'utf8') }));
-  return catalogFromSources(files, repoPrefix);
+  return applyNames(catalogFromSources(files, repoPrefix), names);
 }
 
 /** Serialised catalog as published (compact, trailing newline). */

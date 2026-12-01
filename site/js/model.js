@@ -257,18 +257,43 @@
     return s ? s.charAt(0).toUpperCase() + s.slice(1) : String(name || '');
   }
 
-  /** BenchmarkDotNet parameter string -> quiet readable text: "Size=10000" -> "Size 10,000". */
-  function paramsLabel(params) {
+  /** BenchmarkDotNet parameter string -> [{ name, value }]. BenchmarkDotNet joins several parameters with "&" (older data: ", "). */
+  function splitParams(params) {
     var p = String(params || '').trim();
-    if (!p) return '';
-    return p.split(/,\s*(?=[A-Za-z_][\w.]*=)/).map(function (part) {
+    if (!p) return [];
+    return p.split(/(?:&|,\s*)(?=[A-Za-z_][\w.]*=)/).map(function (part) {
       var eq = part.indexOf('=');
-      if (eq < 0) return part.trim();
-      var name = part.slice(0, eq).trim(), value = part.slice(eq + 1).trim();
-      if (/^-?\d+$/.test(value) && value.length < 16) value = Number(value).toLocaleString('en-US');
+      return eq < 0 ? { name: '', value: part.trim() } : { name: part.slice(0, eq).trim(), value: part.slice(eq + 1).trim() };
+    });
+  }
+
+  /**
+   * Parameter string -> quiet readable text: "Size=10000" -> "Size 10,000". overrides (from the catalog class)
+   * rename parameters and values: { IsStack: { label: 'String length', values: { True: '65-100 chars' } } }.
+   */
+  function paramsLabel(params, overrides) {
+    return splitParams(params).map(function (x) {
+      if (!x.name) return x.value;
+      var o = overrides && Object.prototype.hasOwnProperty.call(overrides, x.name) ? overrides[x.name] : null;
+      var value = x.value;
+      if (o && o.values && Object.prototype.hasOwnProperty.call(o.values, value)) value = o.values[value];
+      else if (/^-?\d+$/.test(value) && value.length < 16) value = Number(value).toLocaleString('en-US');
       else if (/^(True|False)$/.test(value)) value = value.toLowerCase();
-      return humanize(name) + ' ' + value;
+      return (o && o.label ? o.label : humanize(x.name)) + ' ' + value;
     }).join(' \u00B7 ');
+  }
+
+  /** Order of parameter strings: numeric values compare as numbers ("Size=10" before "Size=100"). */
+  function compareParams(a, b) {
+    var pa = splitParams(a), pb = splitParams(b);
+    for (var i = 0; i < Math.max(pa.length, pb.length); i++) {
+      var x = pa[i] ? pa[i].value : '', y = pb[i] ? pb[i].value : '';
+      if (x === y) continue;
+      var nx = Number(x), ny = Number(y);
+      if (x !== '' && y !== '' && isFinite(nx) && isFinite(ny)) return nx - ny;
+      return x.localeCompare(y);
+    }
+    return 0;
   }
 
   var SRC_PATH_RE = /^src\/main\/(?:[A-Za-z0-9._ -]+\/)*[A-Za-z0-9._ -]+\.cs$/;
@@ -301,15 +326,41 @@
           if (!IDENT_RE.test(mn) || !isObj(e)) { out.issues.push('catalog.json: invalid method ' + str(mn, 80)); return; }
           var mp = place(e, 'sourcePath', 'line'), sp = place(e, 'serviceSourcePath', 'serviceLine');
           methods[mn] = {
-            title: e.title ? str(e.title, 120) : humanize(mn), summary: e.summary ? str(e.summary, 400) : '',
+            title: e.title ? str(e.title, 160) : humanize(mn), summary: e.summary ? str(e.summary, 400) : '',
+            type: e.type ? str(e.type, 80) : '', op: e.op ? str(e.op, 80) : '', compare: e.compare ? str(e.compare, 40) : '',
             code: code(e.code), sourcePath: mp.path, line: mp.line,
             serviceName: typeof e.serviceName === 'string' && /^[A-Za-z_][\w.]{0,200}$/.test(e.serviceName) ? e.serviceName : null,
             serviceCode: code(e.serviceCode), serviceSourcePath: sp.path, serviceLine: sp.line
           };
         });
-        classes[cn] = { summary: c.summary ? str(c.summary, 400) : '', sourcePath: cp.path, line: cp.line, methods: methods };
+        classes[cn] = {
+          summary: c.summary ? str(c.summary, 400) : '', sourcePath: cp.path, line: cp.line, methods: methods,
+          title: c.title ? str(c.title, 120) : '', about: c.about ? str(c.about, 400) : '', why: c.why ? str(c.why, 600) : '', compare: c.compare ? str(c.compare, 40) : '',
+          params: cleanParamOverrides(c.params)
+        };
       });
       out.suites[s] = classes;
+    });
+    out.suiteTitles = {};
+    if (isObj(raw.suiteTitles)) {
+      Object.keys(raw.suiteTitles).forEach(function (s) {
+        if (NAME_RE.test(s) && typeof raw.suiteTitles[s] === 'string') out.suiteTitles[s] = str(raw.suiteTitles[s], 80);
+      });
+    }
+    return out;
+  }
+
+  /** { Name: { label, values: { raw: text } } } with plain strings only. */
+  function cleanParamOverrides(p) {
+    var out = {};
+    if (!isObj(p)) return out;
+    Object.keys(p).forEach(function (k) {
+      if (!IDENT_RE.test(k) || !isObj(p[k])) return;
+      var o = { label: typeof p[k].label === 'string' ? str(p[k].label, 40) : '', values: {} };
+      if (isObj(p[k].values)) {
+        Object.keys(p[k].values).forEach(function (v) { if (typeof p[k].values[v] === 'string' && v.length <= 40) o.values[v] = str(p[k].values[v], 40); });
+      }
+      out[k] = o;
     });
     return out;
   }
@@ -331,10 +382,78 @@
     return catalog.repo + '/blob/' + encodeURIComponent(catalog.ref).replace(/%2F/g, '/') + '/' + p.split('/').map(encodeURIComponent).join('/') + (line ? '#L' + line : '');
   }
 
-  /** Readable parts of a row / case: { title, params, id } (id = exact Class.Method, params = quiet meta). */
+  /**
+   * Readable parts of a row / case: { title, type, op, params, id, raw }. title = curated "type · op" (or the
+   * humanized method name), type / op = the curated facets (type falls back to the title, op to ''),
+   * params = quiet readable meta, id = exact Class.Method.
+   */
   function benchLabel(r, catalog) {
     var hit = catalogEntry(catalog, r.suite, r.type, r.method);
-    return { title: hit ? hit.entry.title : humanize(r.method), params: paramsLabel(r.params), id: r.type + '.' + r.method, raw: caseLabel(r, true) };
+    var e = hit ? hit.entry : null;
+    var title = e ? e.title : humanize(r.method);
+    return {
+      title: title, type: e && e.type ? e.type : title, op: e && e.op ? e.op : '',
+      params: paramsLabel(r.params, hit ? hit.cls.params : null), id: r.type + '.' + r.method, raw: caseLabel(r, true)
+    };
+  }
+
+  /** Readable title of a benchmark class ("Is the collection empty?"), its one-line description and column label. */
+  function classInfo(catalog, suite, type) {
+    var classes = catalog && catalog.suites && catalog.suites[suite];
+    var t = String(type || '').replace(/<.*$/, '').split(/[.+]/).pop();
+    var c = classes && Object.prototype.hasOwnProperty.call(classes, t) ? classes[t] : null;
+    return {
+      id: t, title: c && c.title ? c.title : humanize(t.replace(/Benchmarks?$/, '')) || t,
+      about: c ? c.about || c.summary || '' : '', why: c && c.why ? c.why : '', compare: c && c.compare ? c.compare : 'Variant', params: c ? c.params : null
+    };
+  }
+
+  /** Readable suite name ("Empty-collection checks"); falls back to the project name without "Benchmarks.". */
+  function suiteTitle(catalog, suite) {
+    return catalog && catalog.suiteTitles && catalog.suiteTitles[suite] ? catalog.suiteTitles[suite] : shortSuite(suite);
+  }
+
+  /**
+   * The comparison matrix of one suite: every benchmark class, its cases grouped into sets that do the same job
+   * (same curated op and parameters), and per case the row of every measured (os, tfm) leg.
+   * Returns [{ type, info, sets: [{ op, params, compare, rows: [case] }] }], case = { key, suite, type, method,
+   * params, label, cells: { 'os|tfm': row } }. Sets and rows follow the catalog's method order (source order),
+   * parameters ascending, so the same type sits on the same line in every set.
+   */
+  function compareMatrix(groups, suite, catalog) {
+    var cases = {}, order = [];
+    (groups || []).forEach(function (g) {
+      if (g.suite !== suite) return;
+      g.rows.forEach(function (r) {
+        var k = caseKey(r);
+        if (!cases[k]) { cases[k] = { key: k, suite: suite, type: r.type, method: r.method, params: r.params, cells: {} }; order.push(k); }
+        cases[k].cells[g.os + '|' + g.tfm] = r;
+      });
+    });
+    var list = order.map(function (k) { var c = cases[k]; c.label = benchLabel(c, catalog); return c; });
+    var types = uniq(list.map(function (c) { return c.type; }));
+    return types.map(function (t) {
+      var tc = list.filter(function (c) { return c.type === t; });
+      var hit = tc.length ? catalogEntry(catalog, suite, t, tc[0].method) : null;
+      var names = hit ? Object.keys(hit.cls.methods) : [];
+      function rank(c) { var i = names.indexOf(c.method); return i < 0 ? 999 : i; }
+      var byRank = tc.slice().sort(function (a, b) { return rank(a) - rank(b) || a.method.localeCompare(b.method); });
+      var ops = uniq(byRank.map(function (c) { return c.label.op; }));
+      var rowOrder = uniq(byRank.map(function (c) { return c.label.type; }));
+      var params = uniq(tc.map(function (c) { return c.params; })).sort(compareParams);
+      var info = classInfo(catalog, suite, t);
+      var sets = [];
+      ops.forEach(function (op) {
+        params.forEach(function (p) {
+          var rows = tc.filter(function (c) { return c.params === p && c.label.op === op; })
+            .sort(function (a, b) { return rowOrder.indexOf(a.label.type) - rowOrder.indexOf(b.label.type); });
+          if (!rows.length) return;
+          var h = catalogEntry(catalog, suite, t, rows[0].method);
+          sets.push({ op: op, params: p, compare: h && h.entry.compare ? h.entry.compare : info.compare, rows: rows });
+        });
+      });
+      return { type: t, info: info, sets: sets };
+    });
   }
 
   /** Short chart label: "Collection count exists" or "Collection count exists · Size 10,000". */
@@ -375,8 +494,9 @@
 
   function fmtPct(p) {
     if (!isNum(p)) return 'n/a';
-    var s = (p > 0 ? '+' : p < 0 ? '\u2212' : '\u00B1') + Math.abs(p).toFixed(Math.abs(p) >= 100 ? 0 : 1) + '%';
-    return s;
+    // from +100% on, a multiple reads better than a four- or five-digit percentage: +13726% -> "138× higher"
+    if (p >= 100) { var x = 1 + p / 100; return (x >= 10 ? Math.round(x) : x.toFixed(1)) + '\u00D7 higher'; }
+    return (p > 0 ? '+' : p < 0 ? '\u2212' : '\u00B1') + Math.abs(p).toFixed(Math.abs(p) >= 100 ? 0 : 1) + '%';
   }
 
   function fmtSignedTime(ns) {
@@ -701,7 +821,8 @@
     ratioSummary: ratioSummary, ratioWords: ratioWords, ratioTone: ratioTone, fmtRatio: fmtRatio, ratioNotes: ratioNotes, fmtChangePct: fmtChangePct,
     legMatrix: legMatrix, pairAcross: pairAcross, axisValues: axisValues, barData: barData, trendData: trendData, seriesChange: seriesChange,
     humanize: humanize, splitWords: splitWords, paramsLabel: paramsLabel, sanitizeCatalog: sanitizeCatalog, catalogEntry: catalogEntry, sourceUrl: sourceUrl,
-    benchLabel: benchLabel, shortLabel: shortLabel, fmtShortDay: fmtShortDay, columnUnit: columnUnit, OS_LABEL: OS_LABEL, TFM_LABEL: TFM_LABEL
+    benchLabel: benchLabel, shortLabel: shortLabel, classInfo: classInfo, suiteTitle: suiteTitle, compareMatrix: compareMatrix,
+    splitParams: splitParams, compareParams: compareParams, fmtShortDay: fmtShortDay, columnUnit: columnUnit, OS_LABEL: OS_LABEL, TFM_LABEL: TFM_LABEL
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.CBModel = api;

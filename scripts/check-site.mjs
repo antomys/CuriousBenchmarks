@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { sourceOfDerived, canonicalJson, SOURCE_FIELDS } from './ingest.mjs';
-import { buildCatalog, catalogJson, countMethods } from './benchmark-catalog.mjs';
+import { buildCatalog, catalogJson, countMethods, loadNames, namesProblems } from './benchmark-catalog.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -201,6 +201,10 @@ if (catalog && fs.existsSync(path.join(DATA, 'latest.json'))) {
     const keys = M.uniq(rows.map(r => r.suite + '|' + r.type + '|' + r.method));
     const missing = keys.filter(k => { const [s, t, m] = k.split('|'); return !M.catalogEntry(catalog, s, t, m); });
     notes.push('catalog covers ' + (keys.length - missing.length) + ' of ' + keys.length + ' benchmark(s) in latest.json' + (missing.length ? ' (missing: ' + missing.slice(0, 5).join(', ') + ')' : ''));
+    const unnamed = namesProblems(loadNames(), keys);
+    notes.push(unnamed.length
+      ? unnamed.length + ' benchmark(s) without a curated name in scripts/benchmark-names.json (shown with a readable method name instead): ' + unnamed.slice(0, 5).join(', ')
+      : 'every benchmark in latest.json has a curated name');
   } catch (e) { /* latest.json problems are reported above */ }
 }
 
