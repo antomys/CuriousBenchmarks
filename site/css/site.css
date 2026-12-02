@@ -18,6 +18,7 @@
   --accent-line: rgb(102 6 255 / 35%);
   --bar: #d4d4d4;
   --bar-best: #6606ff;
+  --cc-bar: #8f8f8f;             /* chart bars, 3.3:1 */
   --series-new: #404040;         /* .NET 11, this run */
   --series-old: #b0b0b0;         /* .NET 10, previous run */
   --bad: #b42318;
@@ -53,6 +54,7 @@
     --accent-line: rgb(169 139 255 / 40%);
     --bar: #404040;
     --bar-best: #a98bff;
+    --cc-bar: #666666;           /* 3.3:1 */
     --series-new: #d4d4d4;
     --series-old: #6b6b6b;
     --bad: #ff8f86;
@@ -250,6 +252,46 @@ td.best .mx-val { color: var(--text); }
 table.summary tbody th { min-width: 200px; }
 table.summary td.best { color: var(--accent); }
 
+/* the comparison chart: variants x one panel per OS on one scale (bar = newest .NET, tick = older .NET) */
+.cc { margin: 12px 0 4px; }
+.cc-row { display: grid; grid-template-columns: minmax(120px, 200px) repeat(var(--cc-panels, 3), minmax(0, 1fr)); column-gap: 24px; align-items: center; }
+.cc-head { padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.cc-head .cc-label, .cc-axis .cc-label { font-size: 12px; color: var(--muted); }
+.cc-os { font-size: 13px; font-weight: 600; }
+.cc-label { font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-cell { display: flex; align-items: center; min-width: 0; }
+.cc-tag { display: none; }
+.cc-plot {
+  position: relative; flex: 1 1 auto; min-width: 0; height: 28px; margin-right: 52px; border-left: 1px solid var(--line-strong);
+  background: repeating-linear-gradient(to right, transparent 0 calc(var(--cc-grid) - 1px), var(--grid) calc(var(--cc-grid) - 1px) var(--cc-grid));
+}
+.cc-bar { position: absolute; left: 0; top: 8px; height: 12px; background: var(--cc-bar); border-radius: 0 3px 3px 0; }
+.cc-cell.best .cc-bar { background: var(--bar-best); }
+.cc-tick { position: absolute; top: 5px; width: 2px; height: 18px; margin-left: -1px; background: var(--text); border-radius: 1px; }
+.cc-val { position: absolute; top: 0; line-height: 28px; padding-left: 6px; font-size: 12px; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cc-cell.best .cc-val { color: var(--text); font-weight: 600; }
+.cc-none { font-size: 12px; line-height: 28px; padding-left: 6px; color: var(--muted); }
+.cc-axis .cc-plot { height: 20px; border-left-color: transparent; background: none; }
+.cc-tk { position: absolute; top: 2px; transform: translateX(-50%); font-size: 11px; line-height: 16px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cc-tk:first-child { transform: none; }
+.cc-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; margin: 0 0 8px; font-size: 13px; color: var(--text-2); }
+.cc-key { display: inline-block; margin-right: 8px; flex: none; }
+.cc-key.bar, .cc-key.best { width: 16px; height: 10px; background: var(--cc-bar); border-radius: 0 2px 2px 0; }
+.cc-key.best { background: var(--bar-best); }
+.cc-key.tick { width: 2px; height: 14px; margin-left: 7px; margin-right: 15px; background: var(--text); }
+details.cc-table { margin: 4px 0 16px; }
+/* diverging variant: .NET 11 / .NET 10 around 1.00x */
+.cc-ratio .cc-plot { margin: 0 44px; border-left: 0; background: linear-gradient(to right, transparent calc(50% - .5px), var(--line-strong) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)); }
+.cc-ratio .cc-axis .cc-plot { background: none; }
+.cc-ratio .cc-bar { border-radius: 2px; }
+.cc-ratio .cc-cell.good .cc-bar { background: var(--good); }
+.cc-ratio .cc-cell.bad .cc-bar { background: var(--bad); }
+.cc-ratio .cc-cell.good .cc-val, .cc-ratio .cc-cell.bad .cc-val { color: var(--text); font-weight: 600; }
+.cc-val.left { padding-left: 0; padding-right: 6px; }
+.cc-tk.mid:first-child { transform: translateX(-50%); }
+.cc-key.good, .cc-key.bad { width: 16px; height: 10px; border-radius: 2px; background: var(--good); }
+.cc-key.bad { background: var(--bad); }
+
 /* overview: changes per machine */
 .heat td, .heat th { vertical-align: top; }
 .heat th:first-child { width: 160px; }
@@ -355,6 +397,13 @@ ul.excluded { font-size: 14px; color: var(--text-2); }
   tbody th { min-width: 128px; }
   table.matrix tbody th { min-width: 136px; max-width: 168px; }
   td.mx-cell { min-width: 112px; }
+  .cc-row { grid-template-columns: minmax(0, 1fr); }
+  .cc-head .cc-os, .cc-axis .cc-cell + .cc-cell { display: none; }
+  .cc-head { border-bottom: 0; padding-bottom: 0; }
+  .cc-row:not(.cc-head):not(.cc-axis) .cc-label { margin-top: 10px; }
+  .cc-tag { display: block; width: 64px; flex: none; font-size: 12px; color: var(--muted); }
+  .cc-axis .cc-cell { padding-left: 64px; }
+  .cc-axis .cc-label { margin-top: 4px; }
   .heat .heat-cell { min-width: 144px; }
   .heat th:first-child { width: auto; }
   .tip { padding: 12px; }

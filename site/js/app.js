@@ -771,6 +771,85 @@
     return { oses: oses, tfms: tfms, cols: cols };
   }
 
+  /** Round axis steps: 1, 2, 2.5 or 5 times a power of ten, about four steps up to max. */
+  function niceTicks(max) {
+    if (!(max > 0)) return [0, 1];
+    var raw = max / 4, p = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p;
+    var step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+    var ticks = [];
+    for (var t = 0; t < max + step * 0.999; t += step) ticks.push(+t.toPrecision(12));
+    return ticks;
+  }
+
+  /**
+   * The comparison chart above each table (after OpenBenchmarking.org's horizontal result bars, with a dumbbell-style
+   * tick for the second runtime): one panel per OS on one shared scale, so bar lengths compare across variants and
+   * across operating systems. Bar = the newest .NET version, tick = the older one, value at the bar end. Rows are
+   * sorted fastest first by the geometric mean over every machine; the fastest bar in each panel gets the accent.
+   * Built from HTML so it follows the theme, prints and scales; the table below holds the same numbers.
+   */
+  function compareChart(set, cols, metric, opts) {
+    opts = opts || {};
+    var oses = cols.oses, tfms = cols.tfms;
+    var barTfm = tfms[tfms.length - 1], tickTfm = tfms.length > 1 ? tfms[0] : null;
+    var val = function (c, os, tfm) { var r = tfm && c.cells[os + '|' + tfm]; var v = r ? M.metricValue(r, metric) : null; return M.isNum(v) ? v : null; };
+    var vals = [];
+    set.rows.forEach(function (c) { oses.forEach(function (o) { tfms.forEach(function (t) { var v = val(c, o, t); if (v !== null) vals.push(v); }); }); });
+    if (!vals.length) return '';
+    var unit = M.columnUnit(vals, metric);
+    if (opts.fmt) unit = { fmt: opts.fmt, unit: '' };
+    var ticks = niceTicks(Math.max.apply(null, vals));
+    var top = ticks[ticks.length - 1] || 1;
+    var pos = function (v) { return Math.max(0, Math.min(100, v / top * 100)); };
+    var rows = set.rows.map(function (c) {
+      var bars = oses.map(function (o) { return val(c, o, barTfm); }).filter(function (v) { return v !== null && v > 0; });
+      return { c: c, gm: bars.length ? M.geomean(bars) : Infinity };
+    });
+    if (!opts.keepOrder) rows.sort(function (a, b) { return a.gm - b.gm; });
+    var best = {};
+    oses.forEach(function (o) {
+      var vs = set.rows.map(function (c) { return val(c, o, barTfm); }).filter(function (v) { return v !== null; });
+      best[o] = vs.length > 1 ? Math.min.apply(null, vs) : null;
+    });
+    var tfmName = function (t) { return M.tfmLabel(t); };
+    var head = '<div class="cc-row cc-head" aria-hidden="true"><span class="cc-label">' + esc(set.compare || 'Variant') + '</span>' +
+      oses.map(function (o) { return '<span class="cc-os">' + esc(M.osLabel(o)) + '</span>'; }).join('') + '</div>';
+    var body = rows.map(function (x) {
+      var c = x.c;
+      return '<div class="cc-row"><span class="cc-label" title="' + esc(c.label.type) + '">' + esc(c.label.type) + '</span>' +
+        oses.map(function (o) {
+          var vb = val(c, o, barTfm), vt = val(c, o, tickTfm);
+          if (vb === null && vt === null) return '<span class="cc-cell"><span class="cc-tag">' + esc(M.osLabel(o)) + '</span><span class="cc-plot"><span class="cc-none">no result</span></span></span>';
+          var rowBest = opts.bestPerRow ? Math.min.apply(null, oses.map(function (q) { var v = val(c, q, barTfm); return v === null ? Infinity : v; })) : null;
+          var isBest = opts.bestPerRow ? vb !== null && vb === rowBest : vb !== null && best[o] !== null && vb === best[o];
+          var tip = M.osLabel(o) + ': ' + (vb !== null ? tfmName(barTfm) + ' ' + unit.fmt(vb) + ' ' + unit.unit : '') +
+            (vt !== null ? (vb !== null ? ', ' : '') + tfmName(tickTfm) + ' ' + unit.fmt(vt) + ' ' + unit.unit : '') +
+            (opts.bestPerRow ? (isBest ? ' \u00B7 best machine for this suite' : '') : vb !== null && best[o] && vb > best[o] ? ' \u00B7 ' + (vb / best[o]).toFixed(vb / best[o] >= 10 ? 0 : 1) + '\u00D7 the fastest here' : isBest ? ' \u00B7 fastest here' : '');
+          return '<span class="cc-cell' + (isBest ? ' best' : '') + '" title="' + esc(tip) + '"><span class="cc-tag">' + esc(M.osLabel(o)) + '</span><span class="cc-plot">' +
+            (vb !== null ? '<span class="cc-bar" style="width:' + pos(vb).toFixed(2) + '%"></span>' : '') +
+            (vt !== null ? '<span class="cc-tick" style="left:' + pos(vt).toFixed(2) + '%"></span>' : '') +
+            '<span class="cc-val" style="left:' + pos(Math.max(vb || 0, vt || 0)).toFixed(2) + '%">' + esc(vb !== null ? unit.fmt(vb) : unit.fmt(vt)) + '</span>' +
+            '</span></span>';
+        }).join('') + '</div>';
+    }).join('');
+    var axis = '<div class="cc-row cc-axis" aria-hidden="true"><span class="cc-label">' + esc(opts.unitText || unit.unit + ' ' + (metric === 'alloc' ? 'allocated' : 'per operation')) + '</span>' +
+      oses.map(function () {
+        return '<span class="cc-cell"><span class="cc-plot">' + ticks.map(function (t) { return '<span class="cc-tk" style="left:' + pos(t).toFixed(2) + '%">' + esc(unit.fmt(t)) + '</span>'; }).join('') + '</span></span>';
+      }).join('') + '</div>';
+    var label = opts.label || (metric === 'alloc' ? 'Memory' : 'Time') + ' per operation for each ' + (set.compare || 'variant').toLowerCase() + ' on ' + oses.map(M.osLabel).join(', ') +
+      '; bars ' + tfmName(barTfm) + (tickTfm ? ', ticks ' + tfmName(tickTfm) : '') + '. The table below lists the same numbers.';
+    return '<figure class="cc" role="img" aria-label="' + esc(label) + '" style="--cc-grid:' + (100 / Math.max(1, ticks.length - 1)).toFixed(4) + '%;--cc-panels:' + oses.length + '">' + head + body + axis + '</figure>';
+  }
+
+  /** Legend shared by every comparison chart on the page. */
+  function compareLegend(cols, metric) {
+    var tfms = cols.tfms;
+    return '<p class="cc-legend"><span class="lg"><span class="cc-key bar" aria-hidden="true"></span>' + esc(M.tfmLabel(tfms[tfms.length - 1])) + '</span>' +
+      (tfms.length > 1 ? '<span class="lg"><span class="cc-key tick" aria-hidden="true"></span>' + esc(M.tfmLabel(tfms[0])) + '</span>' : '') +
+      '<span class="lg"><span class="cc-key best" aria-hidden="true"></span>' + (metric === 'alloc' ? 'Least memory' : 'Fastest') + ' on that OS</span>' +
+      '<span class="lg">Shorter is better \u00B7 one scale per chart</span></p>';
+  }
+
   /** "-12%" of .NET 11 against .NET 10 on the same OS, coloured only when it is outside the noise band. */
   function runtimeDelta(a, b, metric) {
     if (!a || !b) return '';
@@ -845,7 +924,8 @@
     }
     var cols = legColumns(gs, s);
     var matrix = M.compareMatrix(gs, s, state.catalog);
-    html += '<p class="lead">Lower is better. Bold marks the ' + (metric === 'alloc' ? 'smallest allocation' : 'fastest variant') + ' in each column; the small figure beside a .NET 11 value is its change from .NET 10 on the same OS, in colour only when it is larger than the noise band.</p>';
+    html += '<p class="lead">Each chart puts every variant on every operating system on one scale, fastest first. Under each chart, the table gives exact values and the change from .NET 10, in colour only when it is larger than the noise band.</p>' +
+      compareLegend(cols, metric);
 
     var refs = M.uniq(gs.map(function (g) { return (g.sha7 || '?') + ' · ' + (g.job || '?') + ' job'; }));
     if (refs.length > 1) html += '<p class="notice">These results come from different commits or BenchmarkDotNet jobs (' + esc(refs.join('; ')) + '), so part of a difference can be a code change rather than the machine or runtime.</p>';
@@ -868,7 +948,9 @@
         var pl = commonP.length > 1 ? M.paramsLabel(set.params, cls.info.params) : '';
         var head = [set.op, pl].filter(Boolean).join(' · ');
         if (head) html += '<h3>' + esc(head) + '</h3>';
-        html += compareTable(set, cols, metric, cls.info.title + (head ? ', ' + head : '') + ': ' + (metric === 'alloc' ? 'memory' : 'time') + ' per operation on every OS and .NET version');
+        html += compareChart(set, cols, metric) +
+          '<details class="cc-table"><summary>Table: exact values and the change from .NET 10</summary>' +
+          compareTable(set, cols, metric, cls.info.title + (head ? ', ' + head : '') + ': ' + (metric === 'alloc' ? 'memory' : 'time') + ' per operation on every OS and .NET version') + '</details>';
       });
       html += '<details class="stats"><summary>Full BenchmarkDotNet statistics</summary>' + gs.map(function (g) {
         var rows = g.rows.filter(function (r) { return r.type === cls.type; }).map(function (r) { r.suite = s; return r; });
@@ -930,6 +1012,44 @@
     return { counts: c, n: c.R + c.I + c.U, tiny: tiny, rs: M.ratioSummary(pairs), stale: cg.stale };
   }
 
+  /**
+   * .NET 11 against .NET 10 as a diverging chart: one row per suite, one panel per OS, bars growing from 1.00x on a
+   * log scale (0.5x and 2x are the same length). A bar is coloured only when the counted changes back the ratio,
+   * the same rule as ratioText(); the direction (left = faster, right = slower) carries the meaning without colour.
+   */
+  function ratioChart(suites, oses, sums, metric) {
+    var all = [];
+    suites.forEach(function (s) { oses.forEach(function (o) { var x = sums[s][o]; if (x && x.rs.geomean > 0) all.push(Math.abs(Math.log2(x.rs.geomean))); }); });
+    if (!all.length) return '';
+    var ext = Math.min(3, Math.max(1, Math.ceil(Math.max.apply(null, all))));   // 2x, 4x or 8x each side
+    var pos = function (r) { return 50 + Math.max(-1, Math.min(1, Math.log2(r) / ext)) * 50; };
+    var ticks = []; for (var e = -ext; e <= ext; e++) ticks.push(Math.pow(2, e));
+    var w = M.ratioWords(metric);
+    var head = '<div class="cc-row cc-head" aria-hidden="true"><span class="cc-label">Suite</span>' + oses.map(function (o) { return '<span class="cc-os">' + esc(M.osLabel(o)) + '</span>'; }).join('') + '</div>';
+    var body = suites.map(function (s) {
+      return '<div class="cc-row"><span class="cc-label" title="' + esc(M.suiteTitle(state.catalog, s)) + '">' + esc(M.suiteTitle(state.catalog, s)) + '</span>' + oses.map(function (o) {
+        var x = sums[s][o], r = x && x.n ? x.rs.geomean : null;
+        if (!(r > 0)) return '<span class="cc-cell"><span class="cc-tag">' + esc(M.osLabel(o)) + '</span><span class="cc-plot"><span class="cc-none">no result</span></span></span>';
+        var tone = M.ratioTone(r);
+        var agrees = (tone === 'good' && x.counts.I > x.counts.R) || (tone === 'bad' && x.counts.R > x.counts.I);
+        var cls = agrees ? tone : 'neutral';
+        var p = pos(r), left = Math.min(50, p), width = Math.abs(p - 50);
+        var word = agrees ? (tone === 'good' ? w.better : w.worse) : 'no clear change';
+        var tip = M.osLabel(o) + ': ' + M.fmtRatio(r) + ' (' + word + '), ' + x.counts.I + ' ' + (metric === 'alloc' ? 'less' : 'faster') + ' and ' + x.counts.R + ' ' + (metric === 'alloc' ? 'more' : 'slower') + ' of ' + x.n;
+        var lbl = r < 1 ? '<span class="cc-val left" style="right:' + (100 - p).toFixed(2) + '%">' + esc(M.fmtRatio(r)) + '</span>' : '<span class="cc-val" style="left:' + p.toFixed(2) + '%">' + esc(M.fmtRatio(r)) + '</span>';
+        return '<span class="cc-cell ' + cls + '" title="' + esc(tip) + '"><span class="cc-tag">' + esc(M.osLabel(o)) + '</span><span class="cc-plot">' +
+          '<span class="cc-bar" style="left:' + left.toFixed(2) + '%;width:' + Math.max(width, 0.6).toFixed(2) + '%"></span>' + lbl + '</span></span>';
+      }).join('') + '</div>';
+    }).join('');
+    var axis = '<div class="cc-row cc-axis" aria-hidden="true"><span class="cc-label">\u2190 .NET 11 ' + esc(w.better) + ' \u00B7 ' + esc(w.worse) + ' \u2192</span>' + oses.map(function () {
+      return '<span class="cc-cell"><span class="cc-plot">' + ticks.map(function (t) { return '<span class="cc-tk mid" style="left:' + pos(t).toFixed(2) + '%">' + esc(M.fmtRatio(t)) + '</span>'; }).join('') + '</span></span>';
+    }).join('') + '</div>';
+    var label = '.NET 11 time divided by .NET 10 time per suite and operating system; bars left of 1.00 mean .NET 11 is ' + w.better + '. The table below lists the same numbers.';
+    return '<figure class="cc cc-ratio" role="img" aria-label="' + esc(label) + '" style="--cc-panels:' + oses.length + '">' + head + body + axis + '</figure>' +
+      '<p class="cc-legend"><span class="lg"><span class="cc-key good" aria-hidden="true"></span>' + esc(w.better) + '</span><span class="lg"><span class="cc-key bad" aria-hidden="true"></span>' + esc(w.worse) + '</span>' +
+      '<span class="lg"><span class="cc-key bar" aria-hidden="true"></span>no clear change (the counted changes do not back the ratio)</span><span class="lg">Log scale around 1.00\u00D7</span></p>';
+  }
+
   /** One OS against the best OS for one suite and .NET version: wins and the typical ratio to the best. */
   function machineSummary(groups, suite, tfm, oses, metric) {
     var cg = M.comparableGroups(groups, suite, 'os', tfm);
@@ -963,29 +1083,49 @@
     var tfms = M.axisValues(groups, null, 'tfm');
     var excluded = [];
 
+    var sums = {};
+    suites.forEach(function (s) { sums[s] = {}; oses.forEach(function (o) { sums[s][o] = runtimeSummary(groups, s, o, metric); }); });
     html += '<section aria-labelledby="h-rt"><h2 id="h-rt">' + (metric === 'alloc' ? 'Does .NET 11 allocate less than .NET 10?' : 'Is .NET 11 faster than .NET 10?') + '</h2>' +
-      '<div class="table-wrap"><table class="summary"><caption class="sr-only">.NET 11 compared with .NET 10, per suite and operating system</caption><thead><tr><th scope="col">Suite</th>' +
+      ratioChart(suites, oses, sums, metric) +
+      '<details class="cc-table"><summary>Table: ratios and counts per suite</summary><div class="table-wrap"><table class="summary"><caption class="sr-only">.NET 11 compared with .NET 10, per suite and operating system</caption><thead><tr><th scope="col">Suite</th>' +
       oses.map(function (o) { return '<th scope="col" class="num">' + esc(M.osLabel(o)) + '</th>'; }).join('') + '</tr></thead><tbody>' +
       suites.map(function (s) {
         return '<tr><th scope="row"><a href="' + href('suite', { s: s, metric: metric }) + '">' + esc(M.suiteTitle(state.catalog, s)) + '</a></th>' + oses.map(function (o) {
-          var x = runtimeSummary(groups, s, o, metric);
+          var x = sums[s][o];
           if (x.stale.length) excluded.push(M.suiteTitle(state.catalog, s) + ' on ' + M.osLabel(o) + ': ' + staleNote(x.stale, 'tfm'));
           if (!x.n) return '<td class="num gap">–</td>';
           var main = x.rs.geomean !== null ? ratioText(x.rs.geomean, false, metric, x.counts) : x.rs.eliminated && !x.rs.introduced ? ratioText(0, false, metric) : 'n/a';
           return '<td class="num">' + main + '<small class="sub">' + num(x.counts.I) + ' ' + (metric === 'alloc' ? 'less' : 'faster') + ' · ' + num(x.counts.R) + ' ' + (metric === 'alloc' ? 'more' : 'slower') + ' of ' + num(x.n) + '</small></td>';
         }).join('') + '</tr>';
-      }).join('') + '</tbody></table></div>' +
+      }).join('') + '</tbody></table></div></details>' +
       '<p class="hint">The ratio is the geometric mean of .NET 11 ÷ .NET 10 over the benchmarks of the suite' + (metric === 'alloc' ? ' that allocate on both runtimes' : ' with a non-zero time on both') + '. Below 1.00× means .NET 11 ' + (metric === 'alloc' ? 'allocates less' : 'is faster') + '. ' +
       'The counts only include changes larger than the noise band (the larger of 5% and twice the relative error); \u201cno clear change\u201d means the counts do not back the ratio.' +
       (metric !== 'alloc' ? ' Benchmarks under 1 ns on both runtimes are left out of the ratio and the counts, as on the Overview.' : '') + '</p></section>';
 
+    var msum = {}, mset = { compare: 'Suite', rows: [] };
+    suites.forEach(function (s) {
+      msum[s] = {};
+      var row = { label: { type: M.suiteTitle(state.catalog, s) }, cells: {} };
+      tfms.forEach(function (t) {
+        var x = msum[s][t] = machineSummary(groups, s, t, oses, metric);
+        oses.forEach(function (o) { var gm = x.n ? M.geomean(x.ratios[o]) : null; if (gm) row.cells[o + '|' + t] = { mean: gm }; });
+      });
+      mset.rows.push(row);
+    });
     html += '<section aria-labelledby="h-os"><h2 id="h-os">' + (metric === 'alloc' ? 'Which machine allocates least?' : 'Which machine is fastest?') + '</h2>' +
-      '<div class="table-wrap"><table class="summary matrix-sum"><caption class="sr-only">Each operating system compared with the best one, per suite and .NET version</caption><thead>' +
+      compareChart(mset, { oses: oses, tfms: tfms }, 'mean', {
+        fmt: function (v) { return v === 0 ? '0' : M.fmtRatio(v); }, unitText: 'times the best machine', keepOrder: true, bestPerRow: true,
+        label: 'Each machine against the best one per suite: 1.00 means it was always the best. Bars ' + M.tfmLabel(tfms[tfms.length - 1]) + ', ticks ' + M.tfmLabel(tfms[0]) + '. The table below lists the same numbers.'
+      }) +
+      '<p class="cc-legend"><span class="lg"><span class="cc-key bar" aria-hidden="true"></span>' + esc(M.tfmLabel(tfms[tfms.length - 1])) + '</span>' +
+      (tfms.length > 1 ? '<span class="lg"><span class="cc-key tick" aria-hidden="true"></span>' + esc(M.tfmLabel(tfms[0])) + '</span>' : '') +
+      '<span class="lg"><span class="cc-key best" aria-hidden="true"></span>Best machine for the suite</span><span class="lg">1.00\u00D7 = always the ' + (metric === 'alloc' ? 'smallest' : 'fastest') + '; shorter is better</span></p>' +
+      '<details class="cc-table"><summary>Table: ratios and wins per machine</summary><div class="table-wrap"><table class="summary matrix-sum"><caption class="sr-only">Each operating system compared with the best one, per suite and .NET version</caption><thead>' +
       '<tr><th scope="col" rowspan="2">Suite</th>' + tfms.map(function (t) { return '<th scope="colgroup" colspan="' + oses.length + '" class="mx-os">' + esc(M.tfmLabel(t)) + '</th>'; }).join('') + '</tr><tr>' +
       tfms.map(function () { return oses.map(function (o, i) { return '<th scope="col" class="num' + (i === 0 ? ' mx-first' : '') + '">' + esc(M.osLabel(o)) + '</th>'; }).join(''); }).join('') + '</tr></thead><tbody>' +
       suites.map(function (s) {
         return '<tr><th scope="row"><a href="' + href('suite', { s: s, metric: metric }) + '">' + esc(M.suiteTitle(state.catalog, s)) + '</a></th>' + tfms.map(function (t) {
-          var x = machineSummary(groups, s, t, oses, metric);
+          var x = msum[s][t];
           if (x.stale.length) excluded.push(M.suiteTitle(state.catalog, s) + ' with ' + M.tfmLabel(t) + ': ' + staleNote(x.stale, 'os'));
           var gms = oses.map(function (o) { return M.geomean(x.ratios[o]); });
           var top = Math.min.apply(null, gms.filter(function (g) { return g; }).concat([Infinity]));
@@ -995,7 +1135,7 @@
             return '<td class="num' + (i === 0 ? ' mx-first' : '') + (gm === top ? ' best' : '') + '">' + ratioText(gm, true) + '<small class="sub">best in ' + num(x.wins[o]) + ' of ' + num(x.n) + '</small></td>';
           }).join('');
         }).join('') + '</tr>';
-      }).join('') + '</tbody></table></div>' +
+      }).join('') + '</tbody></table></div></details>' +
       '<p class="hint">For each benchmark the best machine gets 1.00× and the others their ' + (metric === 'alloc' ? 'allocation' : 'time') + ' divided by the best. The figure is the geometric mean of those ratios, so 1.00× means the machine was always the best. ' +
       'Bold marks the best machine of the row. This compares whole machines: macOS runners are Apple Silicon, Ubuntu and Windows runners are x64 virtual machines.</p></section>';
     if (excluded.length) html += '<details><summary>Left out because they were measured on another commit or job</summary><ul class="excluded">' + excluded.map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul></details>';
