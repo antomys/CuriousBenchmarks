@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { maskCSharp, matchBrace, parseCSharp, cleanSummary, dedent, callCandidates, isBenchmarkAttribute, catalogFromSources, buildCatalog, MAX_SNIPPET_LINES } from '../benchmark-catalog.mjs';
+import { maskCSharp, matchBrace, parseCSharp, cleanSummary, dedent, callCandidates, isBenchmarkAttribute, catalogFromSources, buildCatalog, applyNames, loadNames, namesProblems, MAX_SNIPPET_LINES } from '../benchmark-catalog.mjs';
 import { resolveOut, buildSite } from '../build-site.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -193,8 +193,42 @@ test('the real sources produce a catalog the dashboard accepts', () => {
   const safe = M.sanitizeCatalog(JSON.parse(JSON.stringify(cat)));
   assert.deepEqual(safe.issues, []);
   const hit = M.catalogEntry(safe, 'Benchmarks.Enum', 'EnumNameBenchmarks', 'CustomGetName');
-  assert.equal(hit.entry.title, 'Custom GetName');
+  assert.equal(hit.entry.title, 'Hand-written switch'); // curated in scripts/benchmark-names.json
+  assert.equal(hit.entry.type, 'Hand-written switch');
+  assert.equal(M.classInfo(safe, 'Benchmarks.Enum', 'EnumNameBenchmarks').title, 'Enum value to its name');
+  assert.equal(M.suiteTitle(safe, 'Benchmarks.Enum'), 'Enum to string');
   assert.equal(M.sourceUrl(safe, hit.entry.sourcePath, hit.entry.line), 'https://github.com/antomys/CuriousBenchmarks/blob/master/src/main/Benchmarks.Enum/Benchmarks/EnumNameBenchmarks.cs#L' + hit.entry.line);
+  // without curated names the parsed title is the readable method name
+  const plain = buildCatalog(path.join(ROOT, 'src', 'main'), 'src/main', null);
+  assert.equal(plain.suites['Benchmarks.Enum'].EnumNameBenchmarks.methods.CustomGetName.title, 'Custom GetName');
+});
+
+// Coverage (every measured benchmark has a curated name) is reported by check-site as a note, so a new
+// benchmark without a name never blocks a deploy. Here: the names file only names methods that exist.
+test('benchmark-names.json only names [Benchmark] methods that exist in src/main', () => {
+  const names = loadNames();
+  assert.ok(names && names.suites, 'scripts/benchmark-names.json parses');
+  const cat = buildCatalog(path.join(ROOT, 'src', 'main'), 'src/main', null);
+  const stale = [];
+  for (const [s, sn] of Object.entries(names.suites)) for (const [c, cn] of Object.entries(sn.classes || {})) for (const m of Object.keys(cn.methods || {})) {
+    if (!(cat.suites[s] && cat.suites[s][c] && cat.suites[s][c].methods[m])) stale.push(s + '|' + c + '|' + m);
+  }
+  assert.deepEqual(stale, []);
+  assert.deepEqual(namesProblems(names, ['Benchmarks.Enum|EnumNameBenchmarks|CustomGetName', 'Benchmarks.Enum|EnumNameBenchmarks|Nope']), ['Benchmarks.Enum|EnumNameBenchmarks|Nope']);
+});
+
+test('applyNames sets title, facets and note, and puts curated methods first', () => {
+  const cat = { suites: { 'Benchmarks.D': { K: { methods: { B: { title: 'B', summary: 'parsed' }, A: { title: 'A' }, Z: { title: 'Z' } } } } } };
+  applyNames(cat, { suites: { 'Benchmarks.D': { title: 'Demo', classes: { K: { title: 'Kay', compare: 'Thing', methods: {
+    A: { type: 'Alpha', op: 'Run', note: 'Runs alpha.' }, B: { type: 'Beta' }, Missing: { type: 'x' } } } } } } });
+  const k = cat.suites['Benchmarks.D'].K;
+  assert.deepEqual(Object.keys(k.methods), ['A', 'B', 'Z']);
+  assert.equal(k.methods.A.title, 'Alpha · Run');
+  assert.equal(k.methods.A.summary, 'Runs alpha.');
+  assert.equal(k.methods.B.title, 'Beta');
+  assert.equal(k.methods.B.summary, 'parsed');
+  assert.equal(k.title, 'Kay');
+  assert.equal(cat.suiteTitles['Benchmarks.D'], 'Demo');
 });
 
 test('build-site publishes data/catalog.json and verifies it', () => {

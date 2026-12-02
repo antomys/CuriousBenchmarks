@@ -76,8 +76,39 @@ test('humanize and paramsLabel turn identifiers into readable labels', () => {
   assert.equal(M.paramsLabel('CollectionSize=100, IsStack=True'), 'Collection size 100 \u00B7 Is stack true');
   assert.equal(M.paramsLabel(''), '');
   const r = { suite: 'Benchmarks.CollectionSize', type: 'AnyLengthBenchmarks', method: 'CollectionCountExists', params: 'Size=10000' };
-  assert.deepEqual(M.benchLabel(r, null), { title: 'Collection count exists', params: 'Size 10,000', id: 'AnyLengthBenchmarks.CollectionCountExists', raw: 'AnyLengthBenchmarks.CollectionCountExists (Size=10000)' });
+  assert.deepEqual(M.benchLabel(r, null), { title: 'Collection count exists', type: 'Collection count exists', op: '', params: 'Size 10,000', id: 'AnyLengthBenchmarks.CollectionCountExists', raw: 'AnyLengthBenchmarks.CollectionCountExists (Size=10000)' });
   assert.equal(M.shortLabel(r, null), 'Collection count exists \u00B7 Size 10,000');
+});
+
+test('paramsLabel splits BenchmarkDotNet "&" parameters and applies curated names', () => {
+  assert.equal(M.paramsLabel('IsStack=False&Values=10'), 'Is stack false \u00B7 Values 10');
+  const o = { IsStack: { label: 'String length', values: { False: '5-20 chars' } }, Values: { label: 'Pairs', values: {} } };
+  assert.equal(M.paramsLabel('IsStack=False&Values=1000', o), 'String length 5-20 chars \u00B7 Pairs 1,000');
+  assert.ok(M.compareParams('Size=10', 'Size=100') < 0);
+  assert.ok(M.compareParams('IsStack=False&Values=1000', 'IsStack=True&Values=10') < 0);
+  assert.equal(M.fmtPct(12.34), '+12.3%');
+  assert.equal(M.fmtPct(13726), '138\u00D7 higher');
+  assert.equal(M.fmtPct(-100), '\u2212100%');
+});
+
+test('compareMatrix groups cases by curated op and parameters, rows in curated order, one cell per OS and .NET', () => {
+  const catalog = M.sanitizeCatalog({ suites: { 'Benchmarks.C': { AnyLengthBenchmarks: { title: 'Is it empty?', compare: 'Collection', params: { Size: { label: 'Items' } }, methods: {
+    ArrayAny: { title: 'T[] \u00B7 Any()', type: 'T[]', op: 'Any()' },
+    ListAny: { title: 'List<T> \u00B7 Any()', type: 'List<T>', op: 'Any()' },
+    ArrayCount: { title: 'T[] \u00B7 Count', type: 'T[]', op: 'Count' } } } } } });
+  const row = (method, params, mean) => ({ type: 'AnyLengthBenchmarks', method, params, mean, suite: 'Benchmarks.C' });
+  const groups = [
+    { suite: 'Benchmarks.C', os: 'ubuntu', tfm: 'net10.0', rows: [row('ListAny', 'Size=100', 2), row('ArrayAny', 'Size=100', 1), row('ArrayCount', 'Size=10', 3), row('ArrayAny', 'Size=10', 4)] },
+    { suite: 'Benchmarks.C', os: 'macos', tfm: 'net11.0', rows: [row('ArrayAny', 'Size=10', 5)] }
+  ];
+  const mx = M.compareMatrix(groups, 'Benchmarks.C', catalog);
+  assert.equal(mx.length, 1);
+  assert.equal(mx[0].info.title, 'Is it empty?');
+  assert.deepEqual(mx[0].sets.map(s => s.op + '|' + s.params), ['Any()|Size=10', 'Any()|Size=100', 'Count|Size=10']);
+  assert.deepEqual(mx[0].sets[1].rows.map(r => r.label.type), ['T[]', 'List<T>']);
+  assert.deepEqual(Object.keys(mx[0].sets[0].rows[0].cells).sort(), ['macos|net11.0', 'ubuntu|net10.0']);
+  assert.equal(mx[0].sets[0].compare, 'Collection');
+  assert.equal(M.paramsLabel('Size=100', mx[0].info.params), 'Items 100');
 });
 
 test('sanitizeCatalog rejects unsafe paths and names; catalogEntry handles generic and nested types', () => {
