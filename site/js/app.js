@@ -633,16 +633,11 @@
       var newer = idx.runs.slice(0, idx.runs.indexOf(entry)).filter(function (r) { return r.smoke || r.superseded; });
 
       var html = '<h1>Benchmark results</h1>' +
-        '<p class="lead">Small .NET experiments measured with <a href="https://benchmarkdotnet.org/">BenchmarkDotNet</a> on GitHub-hosted runners: ' +
-        'every benchmark on .NET 10 and .NET 11, on Ubuntu, Windows and macOS. Lower is better everywhere on this site.</p>';
+        '<p class="lead">Small .NET experiments, each run with <a href="https://benchmarkdotnet.org/">BenchmarkDotNet</a> on .NET 10 and .NET 11 on Ubuntu, Windows and macOS. Lower is better everywhere.</p>';
       if (newer.length) html += '<p class="hint">' + num(newer.length) + ' newer smoke-test or superseded ' + plural(newer.length, 'run is', 'runs are') + ' not used as the headline; see <a href="' + href('changes', { run: newer[0].id }) + '">Changes</a>.</p>';
 
       var speed = [['R', c.regressions], ['I', c.improvements], ['U', c.unchanged], ['N', c['new']]];
       if (c.unavailable) speed.push(['X', c.unavailable]);
-      var segments = speed.filter(function (item) { return item[1] > 0; }).map(function (item) {
-        var v = M.VERDICT[item[0]];
-        return '<span class="seg ' + esc(v.cls) + '" style="flex-grow:' + num(item[1]) + '" title="' + num(item[1]) + ' ' + esc(v.label.toLowerCase()) + '"></span>';
-      }).join('');
 
       function legCount(n, cls) {
         return '<b class="' + (n ? esc(cls) : 'zero') + '">' + num(n) + '</b>';
@@ -663,10 +658,9 @@
         speed.map(function (item) {
           var v = M.VERDICT[item[0]];
           return '<li><a href="' + href('changes', { run: entry.id, v: item[0] }) + '" title="' + esc(v.long || v.label) + '">' +
-            '<span class="fig' + (item[1] ? '' : ' zero') + '">' + num(item[1]) + '</span>' +
+            '<span class="fig' + (item[1] && item[0] !== 'U' ? '' : ' zero') + '">' + num(item[1]) + '</span>' +
             '<span class="fig-label"><span class="key ' + esc(v.cls) + '" aria-hidden="true"></span>' + esc(v.label) + '</span></a></li>';
         }).join('') + '</ul>' +
-        (segments ? '<div class="verdict-bar" aria-hidden="true">' + segments + '</div>' : '') +
         '<p class="meta">Memory: <a href="' + href('changes', { run: entry.id, v: 'R', metric: 'alloc' }) + '"><b>' + num(c.allocRegressions) + '</b> more<span class="sr-only"> memory allocated</span></a>' +
         ' \u00B7 <a href="' + href('changes', { run: entry.id, v: 'I', metric: 'alloc' }) + '"><b>' + num(c.allocImprovements) + '</b> less<span class="sr-only"> memory allocated</span></a></p></div>' +
         '</div></section>';
@@ -708,12 +702,15 @@
 
       // Suites
       var snap = state.latest.groups;
-      html += '<section aria-labelledby="h-suites"><h2 id="h-suites">Suites</h2><div class="table-wrap"><table><thead><tr><th scope="col">Suite</th><th scope="col" class="num">Benchmarks</th><th scope="col" class="num">Machines</th><th scope="col">Last measured</th><th scope="col"><span class="sr-only">Links</span></th></tr></thead><tbody>' +
+      var lastOf = function (s) { return snap.filter(function (g) { return g.suite === s; }).map(function (g) { return g.timestamp || ''; }).sort().pop() || ''; };
+      // the column only earns its place when suites were last measured at different times
+      var showLast = M.uniq(idx.suites.map(lastOf)).length > 1;
+      html += '<section aria-labelledby="h-suites"><h2 id="h-suites">Suites</h2><div class="table-wrap"><table><thead><tr><th scope="col">Suite</th><th scope="col" class="num">Benchmarks</th><th scope="col" class="num">Machines</th>' + (showLast ? '<th scope="col">Last measured</th>' : '') + '<th scope="col"><span class="sr-only">Links</span></th></tr></thead><tbody>' +
         idx.suites.map(function (s) {
           var gs = snap.filter(function (g) { return g.suite === s; });
           var keys = M.uniq(M.flatten(gs).map(M.caseKey));
-          var last = gs.map(function (g) { return g.timestamp || ''; }).sort().pop();
-          return '<tr><th scope="row"><a href="' + href('suite', { s: s }) + '">' + esc(M.suiteTitle(state.catalog, s)) + '</a></th><td class="num">' + num(keys.length) + '</td><td class="num">' + num(gs.length) + ' of 6</td><td class="when">' + esc(last ? M.fmtDate(last) : 'never') + '</td>' +
+          var last = lastOf(s);
+          return '<tr><th scope="row"><a href="' + href('suite', { s: s }) + '">' + esc(M.suiteTitle(state.catalog, s)) + '</a></th><td class="num">' + num(keys.length) + '</td><td class="num">' + num(gs.length) + ' of 6</td>' + (showLast ? '<td class="when">' + esc(last ? M.fmtDate(last) : 'never') + '</td>' : '') +
             '<td class="links"><a href="' + href('suite', { s: s }) + '">Compare</a> <a href="' + href('trends', { s: s }) + '">Trends</a></td></tr>';
         }).join('') + '</tbody></table></div></section>';
 
@@ -820,8 +817,8 @@
           var w = max > 0 ? Math.max(v > 0 ? 1.5 : 0, v / max * 100) : 0;
           var delta = k.tfm === 'net11.0' ? runtimeDelta(c.cells[k.os + '|net10.0'], r, metric) : '';
           return '<td class="num mx-cell' + first + (isBest ? ' best' : '') + '"' + (metric !== 'alloc' && M.isNum(r.error) && r.error > 0 ? ' title="± ' + esc(unit.fmt(r.error) + ' ' + unit.unit) + ' (99.9% confidence)"' : '') + '>' +
-            '<span class="mx-val">' + esc(unit.fmt(v)) + (isBest ? '<span class="sr-only"> (' + (metric === 'alloc' ? 'least in this column' : 'fastest in this column') + ')</span>' : '') + '</span>' +
-            '<span class="mx-bar" aria-hidden="true"><span style="width:' + w.toFixed(1) + '%"></span></span>' + delta + '</td>';
+            '<span class="mx-val"><span>' + esc(unit.fmt(v)) + (isBest ? '<span class="sr-only"> (' + (metric === 'alloc' ? 'least in this column' : 'fastest in this column') + ')</span>' : '') + '</span>' + delta + '</span>' +
+            '<span class="mx-bar" aria-hidden="true"><span style="width:' + w.toFixed(1) + '%"></span></span></td>';
         }).join('') + '</tr>';
       }).join('') + '</tbody></table></div>' +
       (metric !== 'alloc' && vals.length && max < 1 ? '<p class="hint small-note">Every value here is under 1 ns, about the length of a few CPU cycles and close to what BenchmarkDotNet can resolve. Treat the differences, including the large percentages, as noise.</p>' : '');
@@ -848,10 +845,7 @@
     }
     var cols = legColumns(gs, s);
     var matrix = M.compareMatrix(gs, s, state.catalog);
-    html += '<p class="lead">Each table lines up the variants that do the same job against all six machines. ' +
-      'Read down a column to compare the variants, along a row to compare operating systems and .NET versions. ' +
-      'Bars in a table share one scale. The fastest variant in each column is in bold' + (metric === 'alloc' ? ' (here: the one that allocates least)' : '') +
-      ', and the figure under a .NET 11 value is its change from .NET 10 on the same OS. Lower is better.</p>';
+    html += '<p class="lead">Lower is better. Bold marks the ' + (metric === 'alloc' ? 'smallest allocation' : 'fastest variant') + ' in each column; the small figure beside a .NET 11 value is its change from .NET 10 on the same OS, in colour only when it is larger than the noise band.</p>';
 
     var refs = M.uniq(gs.map(function (g) { return (g.sha7 || '?') + ' · ' + (g.job || '?') + ' job'; }));
     if (refs.length > 1) html += '<p class="notice">These results come from different commits or BenchmarkDotNet jobs (' + esc(refs.join('; ')) + '), so part of a difference can be a code change rather than the machine or runtime.</p>';
@@ -911,27 +905,29 @@
     return stale.map(function (g) { return label(g[axis]) + ' (commit ' + (g.sha7 || '?') + ', ' + (g.job || '?') + ' job, ' + M.fmtDate(g.timestamp) + ')'; }).join('; ');
   }
 
-  function ratioText(r, plain, metric) {
+  function ratioText(r, plain, metric, counts) {
     var t = esc(M.fmtRatio(r));
     if (plain) return t;
     if (r === 0) return '<span class="good-text">' + t + '</span>';
     var w = M.ratioWords(metric), tone = M.ratioTone(r);
+    if (counts && ((tone === 'bad' && !(counts.R > counts.I)) || (tone === 'good' && !(counts.I > counts.R)))) return t + ' <small>no clear change</small>';
     if (tone === 'good') return '<span class="good-text">' + t + ' <small>' + w.better + '</small></span>';
     if (tone === 'bad') return '<span class="bad-text">' + t + ' <small>' + w.worse + '</small></span>';
-    return t + ' <small>' + w.same + '</small>';
+    return t + ' <small>' + (counts ? 'no clear change' : w.same) + '</small>';
   }
 
   /** .NET 11 vs .NET 10 for one suite on one OS: verdict counts and the geometric-mean ratio (same commit and job only). */
   function runtimeSummary(groups, suite, os, metric) {
     var cg = M.comparableGroups(groups, suite, 'tfm', os);
-    var c = { R: 0, I: 0, U: 0 }, pairs = [];
+    var c = { R: 0, I: 0, U: 0 }, pairs = [], tiny = 0;
     M.pairAcross(cg.fresh, suite, 'tfm', os).forEach(function (pr) {
       var a = pr.cells['net10.0'], b = pr.cells['net11.0'];
       if (!a || !b) return;
+      if (metric !== 'alloc' && M.metricValue(a, metric) < 1 && M.metricValue(b, metric) < 1) { tiny++; return; }
       var v = M.classify(a, b, metric); if (v) c[v]++;
       pairs.push([M.metricValue(b, metric), M.metricValue(a, metric)]);
     });
-    return { counts: c, n: c.R + c.I + c.U, rs: M.ratioSummary(pairs), stale: cg.stale };
+    return { counts: c, n: c.R + c.I + c.U, tiny: tiny, rs: M.ratioSummary(pairs), stale: cg.stale };
   }
 
   /** One OS against the best OS for one suite and .NET version: wins and the typical ratio to the best. */
@@ -959,8 +955,7 @@
     var suites = state.index.suites;
     var metric = pick(p.get('metric'), ['mean', 'alloc'], 'mean');
     var html = '<h1>Runtimes and operating systems</h1>' +
-      '<p class="lead">How each suite does on .NET 11 compared with .NET 10, and on each operating system compared with the fastest one. ' +
-      'Only results from the same commit and BenchmarkDotNet job are compared. Open a suite to see every benchmark on all six machines.</p>' +
+      '<p class="lead">Each suite on .NET 11 against .NET 10, and each machine against the fastest one. Open a suite on Compare for every benchmark.</p>' +
       '<form class="controls" aria-label="Summary options" onsubmit="return false">' +
       sel('metric', 'Measure', [{ value: 'mean', label: 'Time per operation' }, { value: 'alloc', label: 'Memory per operation' }], metric) + '</form>';
     if (!suites.length) return Promise.resolve(html + emptyState('No suites have been recorded yet.'));
@@ -976,12 +971,13 @@
           var x = runtimeSummary(groups, s, o, metric);
           if (x.stale.length) excluded.push(M.suiteTitle(state.catalog, s) + ' on ' + M.osLabel(o) + ': ' + staleNote(x.stale, 'tfm'));
           if (!x.n) return '<td class="num gap">–</td>';
-          var main = x.rs.geomean !== null ? ratioText(x.rs.geomean, false, metric) : x.rs.eliminated && !x.rs.introduced ? ratioText(0, false, metric) : 'n/a';
+          var main = x.rs.geomean !== null ? ratioText(x.rs.geomean, false, metric, x.counts) : x.rs.eliminated && !x.rs.introduced ? ratioText(0, false, metric) : 'n/a';
           return '<td class="num">' + main + '<small class="sub">' + num(x.counts.I) + ' ' + (metric === 'alloc' ? 'less' : 'faster') + ' · ' + num(x.counts.R) + ' ' + (metric === 'alloc' ? 'more' : 'slower') + ' of ' + num(x.n) + '</small></td>';
         }).join('') + '</tr>';
       }).join('') + '</tbody></table></div>' +
       '<p class="hint">The ratio is the geometric mean of .NET 11 ÷ .NET 10 over the benchmarks of the suite' + (metric === 'alloc' ? ' that allocate on both runtimes' : ' with a non-zero time on both') + '. Below 1.00× means .NET 11 ' + (metric === 'alloc' ? 'allocates less' : 'is faster') + '. ' +
-      'The counts only include changes larger than the noise band (the larger of 5% and twice the relative error).</p></section>';
+      'The counts only include changes larger than the noise band (the larger of 5% and twice the relative error); \u201cno clear change\u201d means the counts do not back the ratio.' +
+      (metric !== 'alloc' ? ' Benchmarks under 1 ns on both runtimes are left out of the ratio and the counts, as on the Overview.' : '') + '</p></section>';
 
     html += '<section aria-labelledby="h-os"><h2 id="h-os">' + (metric === 'alloc' ? 'Which machine allocates least?' : 'Which machine is fastest?') + '</h2>' +
       '<div class="table-wrap"><table class="summary matrix-sum"><caption class="sr-only">Each operating system compared with the best one, per suite and .NET version</caption><thead>' +
@@ -1046,9 +1042,7 @@
       cases.sort(function (a, b) { return types.indexOf(a.type) - types.indexOf(b.type); });
       var k = keys.indexOf(p.get('k')) >= 0 ? p.get('k') : '';
       var opts = [{ value: '', label: 'All benchmarks (' + keys.length + ')' }].concat(cases.map(function (c) { return { value: c.key, label: M.classInfo(state.catalog, c.suite, c.type).title + ': ' + caseAxis(c) }; }));
-      var html = '<h1>Trends</h1><p class="lead">Every benchmark over all recorded runs, one small chart each. Colour is the operating system; ' +
-        '.NET 11 is the solid line and .NET 10 the dashed one. The large figure is the change from the first run to the latest. ' +
-        'CI machines vary from run to run, so a step that lasts means more than a single spike.</p>' +
+      var html = '<h1>Trends</h1><p class="lead">Every benchmark across all recorded runs. The large figure is the change from the first run to the latest; a step that lasts means more than a single spike.</p>' +
         '<form class="controls" aria-label="Trend options" onsubmit="return false">' + sel('s', 'Suite', suiteOpts(suites), s) +
         sel('k', 'Benchmark', opts, k) + sel('metric', 'Metric', METRIC_OPTS, metric) + '</form>';
       if (!keys.length) return html + emptyState('No successful measurements have been recorded for this suite yet: every leg failed or only smoke-test (dry) runs exist. The Changes page lists the failures.');
@@ -1146,8 +1140,7 @@
       var q = p.get('q') || '';
       var V = metric === 'alloc' ? M.ALLOC_VERDICT : M.VERDICT;
 
-      var html = '<h1>Changes since the previous run</h1><p class="lead">Each result of the selected run next to the most recent earlier result for the same benchmark, OS, .NET version and BenchmarkDotNet job. ' +
-        'A row is marked slower or faster only when the change is larger than the noise band: 5%, or twice the relative error if that is larger.</p>' +
+      var html = '<h1>Changes since the previous run</h1><p class="lead">Each result of the selected run against the previous result for the same benchmark, machine and job. Slower and faster mean the change is larger than the noise band.</p>' +
         '<form class="controls" aria-label="Filters" onsubmit="return false">' +
         sel('run', 'Run', runs.map(function (r) { return { value: r.id, label: M.fmtDate(r.timestamp) + ' \u00B7 ' + r.sha7 + ' \u00B7 ' + (r.job || '') + (r.runAttempt > 1 ? ' \u00B7 attempt ' + r.runAttempt : '') + (r.smoke ? ' (smoke test)' : '') + (r.superseded ? ' (superseded)' : '') + (r.sample ? ' (sample)' : '') }; }), runId) +
         sel('metric', 'Compare', [{ value: 'mean', label: 'Time' }, { value: 'alloc', label: 'Allocated memory' }], metric) +
@@ -1322,7 +1315,9 @@
     }).catch(function (err) {
       if (seq !== renderSeq) return;
       main.removeAttribute('aria-busy');
-      main.innerHTML = '<h1>Something went wrong</h1><p class="notice">' + esc(err && err.message || err) + '</p>';
+      main.innerHTML = '<h1>Couldn\u2019t load the benchmark data</h1><p class="notice">' + esc(err && err.message || err) + '</p>' +
+        '<p>Check your connection and try again. If it keeps failing, the data files may be missing from this deploy; the raw results are in <a href="' + REPO + '/tree/master/docs/data">docs/data</a>.</p>' +
+        '<p><button type="button" onclick="location.reload()">Try again</button></p>';
       if (window.console) console.warn(err);
     });
   }

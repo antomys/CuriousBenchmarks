@@ -927,7 +927,7 @@
         },
         "SingleDashStringBenchmarks": {
           "title": "Join two strings with a dash",
-          "about": "Joins two strings with \" - \". All three services currently call string.Join.",
+          "about": "Joins two strings with \" - \".",
           "compare": "Method",
           "params": {
             "IsStack": {
@@ -956,7 +956,7 @@
         },
         "DashStringBenchmarks": {
           "title": "Join many string pairs with a dash",
-          "about": "Joins each pair of strings in a list with \" - \". All three services currently call string.Join.",
+          "about": "Joins each pair of strings in a list with \" - \".",
           "compare": "Method",
           "params": {
             "IsStack": {
