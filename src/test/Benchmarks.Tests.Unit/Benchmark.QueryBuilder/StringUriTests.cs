@@ -7,20 +7,16 @@ namespace Benchmarks.Tests.Unit.Benchmark.QueryBuilder;
 /// </summary>
 public sealed class StringUriTests
 {
-    private readonly static Uri BaseUri = new("https://localhost");
+    private const string BaseUriString = "https://localhost";
 
-    private readonly static Uri BaseUriDelimiter = new("https://localhost/");
-
-    private readonly static string BaseUriString = BaseUri.AbsoluteUri;
-
-    private readonly static string BaseUriDelimiterString = BaseUriDelimiter.AbsoluteUri;
+    private const string BaseUriDelimiterString = "https://localhost/";
 
     /// <summary>
     ///     Testing actual work of method <see cref="UriCombineService.NewUri" />.
     /// </summary>
     /// <param name="relativePath">Relative path to be added to base uri.</param>
     /// <param name="expectedStringUri">Expected combination output.</param>
-    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1")]
+    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1"), InlineData("/", "https://localhost/")]
     public void UriSpan_Returns_ConstructedString(string relativePath, string expectedStringUri)
     {
         // Arrange
@@ -53,7 +49,7 @@ public sealed class StringUriTests
     /// </summary>
     /// <param name="relativePath">Relative path to be added to base uri.</param>
     /// <param name="expectedStringUri">Expected combination output.</param>
-    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1")]
+    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1"), InlineData("/", "https://localhost/")]
     public void UriAppend_Returns_ConstructedString(string relativePath, string expectedStringUri)
     {
         // Arrange
@@ -128,7 +124,7 @@ public sealed class StringUriTests
     /// </summary>
     /// <param name="relativePath">Relative path to be added to base uri.</param>
     /// <param name="expectedStringUri">Expected combination output.</param>
-    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1")]
+    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1"), InlineData("/", "https://localhost/")]
     public void UriCombineCached_Returns_ConstructedString(string relativePath, string expectedStringUri)
     {
         // Arrange

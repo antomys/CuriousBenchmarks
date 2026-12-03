@@ -15,33 +15,24 @@ public static class StringUriCombineService
     /// <returns>Constructed and concatenated new <see cref="Uri" />.</returns>
     public static System.Uri UriSpan(string absoluteUri, string relativePath)
     {
-        var resultString = string.Create(absoluteUri.Length + relativePath.Length,
-            (absoluteUri, relativePath),
-            (span, tuple) =>
-            {
-                var (uri, path) = tuple;
-                var index = 0;
+        if (string.IsNullOrEmpty(absoluteUri) || string.IsNullOrEmpty(relativePath))
+            throw new UriFormatException();
 
-                uri.CopyTo(span);
-                index += uri.Length;
+        var addDelimiter = !absoluteUri.EndsWith(UriDelimiter);
+        var pathOffset = relativePath.StartsWith(UriDelimiter) ? 1 : 0;
+        if (pathOffset == 1 && relativePath.Length > 1 && relativePath[1] == UriDelimiter)
+            throw new UriFormatException(nameof(relativePath));
 
-                if (uri[^1] is not UriDelimiter) span[index++] = UriDelimiter;
+        var length = absoluteUri.Length + relativePath.Length - pathOffset + (addDelimiter ? 1 : 0);
+        var resultString = string.Create(length, (absoluteUri, relativePath, addDelimiter, pathOffset), static (span, state) =>
+        {
+            var (uri, path, addSlash, offset) = state;
+            uri.CopyTo(span);
+            var index = uri.Length;
+            if (addSlash) span[index++] = UriDelimiter;
+            path.AsSpan(offset).CopyTo(span[index..]);
+        });
 
-                if (path[0] is not UriDelimiter)
-                {
-                    path.CopyTo(span[index..]);
-
-                    return;
-                }
-
-                if (path[1] is UriDelimiter) throw new UriFormatException(nameof(relativePath));
-
-                path[1..].CopyTo(span[index..]);
-            });
-
-        var endIndex = resultString.IndexOf('\0');
-
-        if (endIndex is not -1) resultString = resultString[..endIndex];
         return new System.Uri(resultString);
     }
 
@@ -111,11 +102,10 @@ public static class StringUriCombineService
 
         var baseUri = absoluteUri.EndsWith(UriDelimiter) ? absoluteUri : absoluteUri + UriDelimiter;
 
-        var relative = relativePath.StartsWith(UriDelimiter)
-            ? relativePath[1] is not UriDelimiter
-                ? relativePath[1..]
-                : throw new UriFormatException(nameof(relativePath))
-            : relativePath;
+        if (relativePath.StartsWith("//", StringComparison.Ordinal))
+            throw new UriFormatException(nameof(relativePath));
+
+        var relative = relativePath.StartsWith(UriDelimiter) ? relativePath[1..] : relativePath;
 
         return new System.Uri(baseUri + relative);
     }
@@ -130,16 +120,11 @@ public static class StringUriCombineService
     {
         if (string.IsNullOrEmpty(absoluteUri)) throw new ArgumentNullException(nameof(absoluteUri));
 
-        var isEndsWithDelimiter = absoluteUri[^1] is UriDelimiter;
+        if (relativePath.StartsWith("//", StringComparison.Ordinal))
+            throw new UriFormatException(nameof(relativePath));
 
-        relativePath = !isEndsWithDelimiter
-            ? $"/{relativePath}"
-            : relativePath[0] is UriDelimiter
-                ? relativePath[1] is not UriDelimiter
-                    ? relativePath[1..]
-                    : throw new UriFormatException(nameof(absoluteUri))
-                : relativePath;
-
-        return new System.Uri($"{absoluteUri}{relativePath}");
+        var delimiter = absoluteUri.EndsWith(UriDelimiter) ? string.Empty : "/";
+        var pathOffset = relativePath.StartsWith(UriDelimiter) ? 1 : 0;
+        return new System.Uri($"{absoluteUri}{delimiter}{relativePath.AsSpan(pathOffset)}");
     }
 }

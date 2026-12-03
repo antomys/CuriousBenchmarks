@@ -48,7 +48,7 @@ public sealed class UriUrlTests
     /// </summary>
     /// <param name="relativePath">Relative path to be added to base uri.</param>
     /// <param name="expectedStringUri">Expected combination output.</param>
-    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1")]
+    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1"), InlineData("/", "https://localhost/")]
     public void UriSpan_Returns_RightConstructedUri(string relativePath, string expectedStringUri)
     {
         // Arrange
@@ -102,7 +102,7 @@ public sealed class UriUrlTests
     /// </summary>
     /// <param name="relativePath">Relative path to be added to base uri.</param>
     /// <param name="expectedStringUri">Expected combination output.</param>
-    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1")]
+    [Theory, InlineData("api/v1", "https://localhost/api/v1"), InlineData("/api/v1", "https://localhost/api/v1"), InlineData("/", "https://localhost/")]
     public void UriFastAppend_Returns_RightConstructedUri(string relativePath, string expectedStringUri)
     {
         // Arrange
