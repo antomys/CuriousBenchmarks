@@ -14,7 +14,9 @@ By default the benchmark runs with sizes **10 and 10 000** (`ParamsSource`). The
 - `OrderV3` and `OrderV3Improved` take only the first matching model for each ID in `_ids`. They omit models whose IDs are absent and skip additional models with a matching ID. By contrast, `OrderV1`, `OrderV1Improved`, and `OrderV2` retain every model and place unmatched models last. The current setup includes every model ID in `_ids`, so it does not exercise the missing-ID case.
 - `OrderV4` sorts `_models` in place. After its first invocation, later invocations in the same benchmark run receive already sorted input. It also sorts unmatched models first (their lookup index is `-1`) and does not guarantee the original order of ties.
 
-## Benchmark Results
+## Historical results
+
+These results predate enumeration of the deferred `OrderV1`, `OrderV1Improved`, and `OrderV2` queries. They describe query construction and setup work within each method. BenchmarkDotNet must be rerun before using these figures to rank sorting implementations.
 
 | Method               | Size   | Mean (ns) | Ops/sec (M) | Allocated (B) | Ratio vs V1 |
 |----------------------|-------:|----------:|------------:|--------------:|------------:|
@@ -27,15 +29,6 @@ By default the benchmark runs with sizes **10 and 10 000** (`ParamsSource`). The
 
 > _Note: “Ratio vs V1” shows each method’s mean time divided by the V1 baseline._
 
-## Analysis
-- **V2 order is fastest** in both scenarios, cutting mean time by ~42% (size 10) and ~49% (size 100 000) compared to the V1 baseline. Its throughput is ~70% higher, reaching ~59 M ops/sec :contentReference[oaicite:1]{index=1}.
-- **Memory allocations** are also lower with V2 (176 B vs. 256 B), reducing GC pressure by ~31%.
-- **V1 Improved** yields moderate gains: ~11% faster on small inputs and ~15% faster on large ones, but its memory footprint remains the same as the baseline.
-- **Baseline V1 order** is the slowest and allocates the most memory, making it the least desirable for production.
+## Measuring the updated workload
 
-## Conclusion
-The **V2 order** implementation clearly outperforms both the original and the “Improved” V1 variants, delivering significantly lower latency, higher throughput, and reduced memory allocations.  
-**Next steps**:
-1. Integrate the V2 ordering method into the main branch.
-2. Run mixed read/write and real-world data tests to validate these micro-benchmark gains under production-like workloads.
-3. Profile the critical path in V2 to ensure no hidden bottlenecks emerge in more complex scenarios.  
+Run the three variants with the same benchmark job and input sizes. The `OrderV1Enumerated`, `OrderV1ImprovedEnumerated`, and `OrderV2Enumerated` methods enumerate the ordered output. Their new names start separate baselines and trend series. Older rows remain under their original names. Compare groups the methods by workload: full ordering without mutating input, first-match selection, and in-place sorting with reused input. A timing within one group describes that workload.

@@ -132,6 +132,50 @@ test('sanitizeCatalog rejects unsafe paths and names; catalogEntry handles gener
   assert.deepEqual(M.sanitizeCatalog(null).suites, {});
 });
 
+test('Platforms excludes the three archived sort IDs on both axes and preserves source rows', () => {
+  const suite = 'Benchmarks.SortArrayByArray';
+  const params = 'Size=10';
+  const methods = ['OrderV1', 'OrderV1Improved', 'OrderV2', 'OrderV2Enumerated', 'OrderV3', 'OrderV4'];
+  const rows = methods.map(method => ({ type: 'SortBenchmarks', method, params }));
+  const foreign = { type: 'OtherSort', method: 'OrderV1', params };
+  const groups = [
+    { suite, os: 'ubuntu', tfm: 'net10.0', rows },
+    { suite, os: 'ubuntu', tfm: 'net11.0', rows },
+    { suite, os: 'windows', tfm: 'net11.0', rows: [...rows, foreign] },
+    { suite: 'Benchmarks.Other', os: 'ubuntu', tfm: 'net10.0', rows }
+  ];
+  const active = M.platformGroups(groups);
+  const tfm = M.pairAcross(active, suite, 'tfm', 'ubuntu');
+  const os = M.pairAcross(active, suite, 'os', 'net11.0');
+  assert.deepEqual(tfm.map(row => row.method), methods.slice(3));
+  assert.deepEqual(os.map(row => row.method), [...methods.slice(3), 'OrderV1']);
+  assert.equal(os[3].type, foreign.type);
+  assert.equal(active[3], groups[3]);
+  assert.equal(M.pairAcross(groups, suite, 'tfm', 'ubuntu').length, methods.length);
+});
+
+test('Platforms ignores archive-only legs when choosing a reference and checking coverage', () => {
+  const suite = 'Benchmarks.SortArrayByArray';
+  const tfm = 'net11.0';
+  const timestamp = '2026-01-01T00:00:00Z';
+  const group = (os, fields) => ({ suite, tfm, os, timestamp, sha: 'a', job: 'short', ...fields });
+  const row = method => ({ type: 'SortBenchmarks', method, params: 'Size=10' });
+  const ubuntu = group('ubuntu', { rows: [row('OrderV3')] });
+  const windows = group('windows', { rows: [row('OrderV3')] });
+  const archived = group('macos', { rows: [row('OrderV2')], status: 'partial' });
+  const later = { ...archived, sha: 'b', timestamp: '2026-01-02T00:00:00Z' };
+  for (const macos of [archived, later]) {
+    const active = M.platformGroups([ubuntu, windows, macos]);
+    const comparable = M.comparableGroups(active, suite, 'os', tfm);
+    assert.equal(comparable.ref, ubuntu);
+    assert.deepEqual(comparable.fresh, [ubuntu, windows]);
+    assert.deepEqual(comparable.stale, []);
+    assert.equal(macos.rows.length, 1, 'source group remains available');
+  }
+  const empty = group('macos', { rows: [], status: 'failed' });
+  assert.deepEqual(M.platformGroups([ubuntu, empty]), [ubuntu, empty]);
+});
+
 test('columnUnit picks one unit per column; seriesChange compares first and latest values', () => {
   const u = M.columnUnit([1200, 3000, 900], 'mean');
   assert.equal(u.unit, '\u00B5s');

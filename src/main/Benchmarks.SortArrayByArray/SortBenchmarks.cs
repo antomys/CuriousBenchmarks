@@ -27,7 +27,7 @@ public class SortBenchmarks
     /// <summary>
     ///     Model counts to benchmark: 10 and 10000 by default.
     ///     100000 is added only when BENCH_SORT_LARGE=1, because the nested-loop and
-    ///     Array.IndexOf variants (OrderV2, OrderV3, OrderV3Improved) are very slow at that size.
+    ///     Array.IndexOf variants (OrderV2Enumerated, OrderV3, OrderV3Improved) are very slow at that size.
     ///     **NOTE: ** Intentionally public for BenchmarkDotNet ParamsSource.
     /// </summary>
     public static IEnumerable<int> Sizes
@@ -76,7 +76,7 @@ public class SortBenchmarks
     }
 
     [Benchmark(Description = "Distinct + Select + ToDictionary + Order by Dictionary key", Baseline = true)]
-    public void OrderV1()
+    public void OrderV1Enumerated()
     {
         var order = _ids
             .Distinct()
@@ -86,11 +86,11 @@ public class SortBenchmarks
         var result = _models
             .OrderBy(i => order.GetValueOrDefault(i.Id, int.MaxValue));
 
-        Consumer.Consume(result);
+        result.Consume(Consumer);
     }
     
     [Benchmark(Description = "Distinct + Span Add to Dict + Order by Dictionary key")]
-    public void OrderV1Improved()
+    public void OrderV1ImprovedEnumerated()
     {
         var order = new Dictionary<string, int>(_ids.Length);
 
@@ -103,11 +103,11 @@ public class SortBenchmarks
         var result = _models
             .OrderBy(i => order.GetValueOrDefault(i.Id, int.MaxValue));
 
-        Consumer.Consume(result);
+        result.Consume(Consumer);
     }
 
     [Benchmark(Description = "Order by Array Index of")]
-    public void OrderV2()
+    public void OrderV2Enumerated()
     {
         var result = _models.OrderBy(model =>
         {
@@ -116,7 +116,7 @@ public class SortBenchmarks
             return index is -1 ? int.MaxValue : index;
         });
 
-        Consumer.Consume(result);
+        result.Consume(Consumer);
     }
     
     [Benchmark(Description = "Iterate over array and add to list")]
