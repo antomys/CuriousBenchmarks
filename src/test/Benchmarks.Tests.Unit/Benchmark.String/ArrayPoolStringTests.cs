@@ -35,7 +35,6 @@ public sealed class ArrayPoolStringTests
 
     /// <summary>
     ///     Test of 'ArrayPoolStringService.ToLinkFormat' method.
-    ///     TODO: fix ArrayPool. Because it is flaky
     /// </summary>
     [Fact]
     public void ToLinkFormat_Returns_RightLink()
@@ -59,14 +58,14 @@ public sealed class ArrayPoolStringTests
         // Act
         var actualOneValue = ArrayPoolStringService.ToLinkFormat(firstValue);
         var actualStackString = ArrayPoolStringService.ToLinkFormat(firstValue, secondValue);
-        // var actualArrayPoolString = ArrayPoolStringService.ToLinkFormat(firstValue1, additionalString);
+        var actualArrayPoolString = ArrayPoolStringService.ToLinkFormat(firstValue1, additionalString);
         var actualThreeStrings = ArrayPoolStringService.ToLinkFormat(firstValue, secondValue, thirdValue);
         var actualCollectionString = ArrayPoolStringService.ToLinkFormat([firstValue, secondValue, thirdValue]);
 
         // Arrange
         Assert.Equal(expectedOneValue, actualOneValue);
         Assert.Equal(expectedStackString, actualStackString);
-        // Assert.Equal(expectedArrayPoolString, actualArrayPoolString);
+        Assert.Equal(expectedArrayPoolString, actualArrayPoolString);
         Assert.Equal(expectedCollectionString, actualCollectionString);
         Assert.Equal(expectedCollectionString, actualThreeStrings);
     }

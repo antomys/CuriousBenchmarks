@@ -125,11 +125,11 @@ public static class ArrayPoolStringService
 
             RemoveSpaces(resultSpan, ref currentPosition);
 
-            var endIndex = resultSpan.IndexOf('\0');
+            var endIndex = resultSpan[..currentPosition].IndexOf('\0');
 
             return endIndex is -1
-                ? resultSpan[..overallLength].ToString()
-                : resultSpan[..(endIndex < overallLength ? endIndex : overallLength)].ToString();
+                ? resultSpan[..currentPosition].ToString()
+                : resultSpan[..endIndex].ToString();
         }
         finally
         {
@@ -153,11 +153,11 @@ public static class ArrayPoolStringService
 
             RemoveSpaces(resultSpan, ref currentPosition);
 
-            var endIndex = resultSpan.IndexOf('\0');
+            var endIndex = resultSpan[..currentPosition].IndexOf('\0');
 
             return endIndex is -1
-                ? resultSpan[..overallLength].ToString()
-                : resultSpan[..(endIndex < overallLength ? endIndex : overallLength)].ToString();
+                ? resultSpan[..currentPosition].ToString()
+                : resultSpan[..endIndex].ToString();
         }
         finally
         {
@@ -182,11 +182,11 @@ public static class ArrayPoolStringService
 
             RemoveSpaces(resultSpan, ref currentPosition);
 
-            var endIndex = resultSpan.IndexOf('\0');
+            var endIndex = resultSpan[..currentPosition].IndexOf('\0');
 
             return endIndex is -1
-                ? resultSpan[..overallLength].ToString()
-                : resultSpan[..(endIndex < overallLength ? endIndex : overallLength)].ToString();
+                ? resultSpan[..currentPosition].ToString()
+                : resultSpan[..endIndex].ToString();
         }
         finally
         {
@@ -212,11 +212,11 @@ public static class ArrayPoolStringService
 
             RemoveSpaces(resultSpan, ref currentPosition);
 
-            var endIndex = resultSpan.IndexOf('\0');
+            var endIndex = resultSpan[..currentPosition].IndexOf('\0');
 
             return endIndex is -1
-                ? resultSpan[..overallLength].ToString()
-                : resultSpan[..(endIndex < overallLength ? endIndex : overallLength)].ToString();
+                ? resultSpan[..currentPosition].ToString()
+                : resultSpan[..endIndex].ToString();
         }
         finally
         {
