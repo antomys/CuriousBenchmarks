@@ -11,7 +11,7 @@
 
 ## Reasons and introduction
 
-We needed to decide on the most efficient way to extract a de-duplicated sequence of `InnerModel` instances from a list of `SimpleModel` items. The contenders:
+The benchmark deduplicates `InnerTestModelId` values from a list of `SimpleModel` items. Each unique key then maps to the same `InnerModel` through a lookup of a fixed dictionary key. The contenders:
 
 1. **GroupBy + Select**
 2. **DistinctBy + Select**
@@ -33,7 +33,9 @@ Unknown processor
 
 ## Benchmarks
 
-### Collection size: 10
+The current setup appends two batches of `GenerationSize` records, so the input list has `2 × GenerationSize` items. The second batch repeats one key. The tables keep the size values recorded with the historical runs.
+
+### Recorded size: 10
 
 | Method             | Mean (ns) |   Ops/sec | Allocated (B) | Ratio vs GroupBy |
 | ------------------ | --------: | --------: | ------------: | ---------------: |
@@ -41,7 +43,7 @@ Unknown processor
 | **DistinctByTake** |     548.7 | 1,822,452 |           936 |             0.73 |
 | **GroupByTake**    |     748.0 | 1,336,814 |         1,840 |             1.00 |
 
-### Collection size: 10,000
+### Recorded size: 10,000
 
 | Method             |   Mean (ns) | Ops/sec | Allocated (B) | Ratio vs GroupBy |
 | ------------------ | ----------: | ------: | ------------: | ---------------: |
@@ -53,13 +55,4 @@ Unknown processor
 
 ## Conclusions
 
-The **`Select → Distinct → Select`** approach (`DistinctTake`) is the fastest and most memory-efficient:
-
-* Allocates roughly **50% less** than the GroupBy version at small scales, and **70% less** at large scales.
-* Runs **35–50% faster** on small sets, and **3–4×** faster on large sets.
-
-**Next steps:**
-
-1. Adopt **`DistinctTake`** in performance-critical paths.
-2. Validate with real-world key selectors and complex equality.
-3. Monitor GC metrics in production scenarios.
+`DistinctTake` has the lowest recorded time in both tables. At size 10 it ties with `DistinctByTake` for the fewest allocated bytes (936 B). A workload that looks up a different model for each key should be measured with a dictionary populated from those input keys.
