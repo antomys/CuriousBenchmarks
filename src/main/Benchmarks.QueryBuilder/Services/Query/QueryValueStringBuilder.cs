@@ -64,14 +64,4 @@ public sealed class QueryValueStringBuilder : IEnumerable<KeyValuePair<string, s
     {
         return new QueryString(ToString());
     }
-
-    public override int GetHashCode()
-    {
-        return ToQueryString().GetHashCode();
-    }
-
-    public override bool Equals(object obj)
-    {
-        return ToQueryString().Equals(obj);
-    }
 }
