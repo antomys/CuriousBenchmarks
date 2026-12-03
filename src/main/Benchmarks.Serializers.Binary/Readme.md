@@ -43,6 +43,8 @@ Host: .NET 9.0.6 (X64 RyuJIT AVX2)
 
 Data: collections of 1, 100, and 1 000 objects.
 
+Each method returns its deserialization result. ZeroFormatter returns a collection whose generated model segments can defer work until field access. FlatBuffers opens a root view. The timed methods do not include a full field scan of those results. Compare return latency in the table, and measure full field consumption separately when it matters to the caller.
+
 |       Library | Size | Mean (μs) | Ops/sec | Allocated (B) | Gen0 |
 | ------------: | ---: | --------: | ------: | ------------: | ---: |
 |    MemoryPack |    1 |      12.3 |    81.3 |            64 | 0.00 |
@@ -51,8 +53,6 @@ Data: collections of 1, 100, and 1 000 objects.
 |  MsgPackLight |    1 |      20.5 |    48.8 |           112 | 0.00 |
 |   FlatBuffers |    1 |      25.0 |    40.0 |            48 | 0.00 |
 |      Protobuf |    1 |      30.7 |    32.6 |            80 | 0.00 |
-
-*Larger sizes follow the same ordering: MemoryPack fastest, ZeroFormatter and MessagePack close behind, FlatBuffers low-allocation, Protobuf moderate performance.*
 
 <a name="serialization-benchmarks"></a>
 
@@ -73,9 +73,9 @@ Data: single objects and batches of 100 and 1 000.
 
 ## Analysis
 
-* **MemoryPack** leads in both serialization and deserialization, with the lowest latency and zero GC allocations.
-* **ZeroFormatter** and **MessagePack** offer a strong balance of speed and modest allocations.
-* **FlatBuffers** excels in minimal allocation but has slightly higher raw latencies.
+* **MemoryPack** has the lowest latency in both tables at size 1. Its reported allocations are 64 B for deserialization and 48 B for serialization. The Gen0 column rounds to 0.00 in both rows.
+* **MessagePack** shows modest allocations in the recorded workload.
+* **FlatBuffers** and **ZeroFormatter** can defer work to field reads. Their deserialization rows describe the operation up to return.
 * **Protobuf** shows reliable interoperability but trails in throughput.
 
 <a name="conclusions"></a>
@@ -84,7 +84,7 @@ Data: single objects and batches of 100 and 1 000.
 
 For high-performance binary serialization:
 
-1. **Adopt MemoryPack** for peak throughput and minimal allocations.
+1. **Consider MemoryPack** when throughput and allocated bytes are the priority. Confirm results for the sizes and field reads your application uses.
 2. **Use ZeroFormatter** or **MessagePack** when feature set and ecosystem support are priorities.
-3. **Consider FlatBuffers** for zero-allocation parsing of large datasets.
+3. **Consider FlatBuffers** for access through a root view. Measure field consumption for the access pattern you need.
 4. **Choose Protobuf** when compatibility and schema evolution are critical, accepting a performance trade-off.
