@@ -43,13 +43,9 @@ public static partial class IterationService
 
             while (index < testInputModels.Count)
             {
-                if (testInputModels[index] is null)
-                {
-                    index++;
-                    continue;
-                }
-
-                spanArray[index] = JsonSerializer.Serialize(testInputModels[index]);
+                var model = testInputModels[index];
+                // Match For: a skipped input leaves a null slot at the same position.
+                spanArray[index] = model is null ? null! : JsonSerializer.Serialize(model);
                 index++;
             }
 
@@ -57,7 +53,7 @@ public static partial class IterationService
         }
         finally
         {
-            ArrayPool<string>.Shared.Return(pooledArray);
+            ArrayPool<string>.Shared.Return(pooledArray, clearArray: true);
         }
     }
 

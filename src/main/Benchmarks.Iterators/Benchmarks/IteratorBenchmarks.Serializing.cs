@@ -20,8 +20,8 @@ public partial class IteratorBenchmarks
     /// <summary>
     ///     Testing with 'for' method.
     /// </summary>
-    [BenchmarkCategory(Group.Serializing), Benchmark(Description = $"ArrayPool + For serialization {nameof(SimpleModel)}")]
-    public void ForArrayPool()
+    [BenchmarkCategory(Group.Serializing), Benchmark(Description = $"ArrayPool + For serialization {nameof(SimpleModel)}, clear on return")]
+    public void ForArrayPoolClearOnReturn()
     {
         TestInputModels.ForArrayPool().Consume(Consumer);
     }
