@@ -636,7 +636,8 @@ const text = (x, max) => (typeof x === 'string' && x.trim() ? x.trim().slice(0, 
  * Merges the curated names into a catalog (in place) and returns it. A method's title becomes
  * "type · op" (or just type), its note replaces the parsed /// summary, and type/op/compare are kept so the
  * dashboard can group rows that do the same job. Class title/about/compare/params and the suite title are copied.
- * Entries that do not exist in the catalog are ignored; see namesProblems() for coverage.
+ * Missing entries are ignored unless explicitly archived. Archived entries carry display metadata only
+ * and can never replace an active entry. See namesProblems() for coverage.
  */
 export function applyNames(catalog, names) {
   if (!names || !names.suites) return catalog;
@@ -658,10 +659,17 @@ export function applyNames(catalog, names) {
       for (const mn of curated.concat(Object.keys(cls.methods).filter(mn => !curated.includes(mn)))) ordered[mn] = cls.methods[mn];
       cls.methods = ordered;
       for (const [mn, m] of Object.entries(c.methods || {})) {
-        const e = cls.methods[mn];
-        if (!e || !m) continue;
+        if (!m) continue;
         const type = text(m.type, 80), op = text(m.op, 80);
         if (!type) continue;
+        if (m.archived === true) {
+          if (!(mn in cls.methods) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(mn)) {
+            cls.methods[mn] = { archived: true, title: type, type, op, summary: text(m.note, 400) };
+          }
+          continue;
+        }
+        const e = cls.methods[mn];
+        if (!e) continue;
         e.type = type;
         if (op) e.op = op;
         if (text(m.compare, 40)) e.compare = text(m.compare, 40);
@@ -689,7 +697,7 @@ export function buildCatalog(srcDir = path.join(ROOT, 'src', 'main'), repoPrefix
 export function catalogJson(catalog) { return JSON.stringify(catalog) + '\n'; }
 
 export function countMethods(catalog) {
-  return Object.values(catalog.suites).reduce((a, s) => a + Object.values(s).reduce((b, c) => b + Object.keys(c.methods).length, 0), 0);
+  return Object.values(catalog.suites).reduce((a, s) => a + Object.values(s).reduce((b, c) => b + Object.values(c.methods).filter(m => !m.archived).length, 0), 0);
 }
 
 function main() {

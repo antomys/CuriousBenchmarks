@@ -204,7 +204,7 @@ public class QueryBuilderBenchmarks
     /// </summary>
     /// <returns>Constructed string.</returns>
     [Benchmark]
-    public string QueryNvcStaticStringBuilder()
+    public string QueryNvcThreadCachedStringBuilder()
     {
         return QueryService.QueryNvcStaticStringBuilder(Url, _testNvc);
     }

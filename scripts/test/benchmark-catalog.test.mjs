@@ -205,16 +205,34 @@ test('the real sources produce a catalog the dashboard accepts', () => {
 
 // Coverage (every measured benchmark has a curated name) is reported by check-site as a note, so a new
 // benchmark without a name never blocks a deploy. Here: the names file only names methods that exist.
-test('benchmark-names.json only names [Benchmark] methods that exist in src/main', () => {
+test('benchmark-names.json separates current benchmark names from archived names', () => {
   const names = loadNames();
   assert.ok(names && names.suites, 'scripts/benchmark-names.json parses');
   const cat = buildCatalog(path.join(ROOT, 'src', 'main'), 'src/main', null);
   const stale = [];
   for (const [s, sn] of Object.entries(names.suites)) for (const [c, cn] of Object.entries(sn.classes || {})) for (const m of Object.keys(cn.methods || {})) {
-    if (!(cat.suites[s] && cat.suites[s][c] && cat.suites[s][c].methods[m])) stale.push(s + '|' + c + '|' + m);
+    const active = !!cat.suites[s]?.[c]?.methods[m];
+    const archived = cn.methods[m].archived === true;
+    if (active === archived) stale.push(s + '|' + c + '|' + m);
   }
   assert.deepEqual(stale, []);
   assert.deepEqual(namesProblems(names, ['Benchmarks.Enum|EnumNameBenchmarks|CustomGetName', 'Benchmarks.Enum|EnumNameBenchmarks|Nope']), ['Benchmarks.Enum|EnumNameBenchmarks|Nope']);
+});
+
+test('archived query cards retain the original builder without linking current code', () => {
+  const suite = 'Benchmarks.QueryBuilder';
+  const type = 'QueryBuilderBenchmarks';
+  const methods = buildCatalog().suites[suite][type].methods;
+  assert.equal(methods.QueryNvcStaticStringBuilder.archived, true);
+  const catalog = M.sanitizeCatalog(buildCatalog());
+  assert.deepEqual(catalog.issues, []);
+  const archived = M.catalogEntry(catalog, suite, type, 'QueryNvcStaticStringBuilder').entry;
+  assert.match(archived.summary, /one shared static StringBuilder/);
+  assert.equal(archived.sourcePath, null);
+  assert.equal(archived.serviceSourcePath, null);
+  const current = M.catalogEntry(catalog, suite, type, 'QueryNvcThreadCachedStringBuilder').entry;
+  assert.match(current.summary, /cached per thread/);
+  assert.ok(current.sourcePath);
 });
 
 test('applyNames sets title, facets and note, and puts curated methods first', () => {
