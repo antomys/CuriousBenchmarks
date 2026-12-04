@@ -59,7 +59,7 @@ public sealed class BinarySerializerTests
         AssertEquivalent(BinarySerializers.ZeroFormatterDeserializeBytes<SimpleModel>(bytes), models);
     }
 
-    [Theory, InlineData(1), InlineData(5), InlineData(100)]
+    [Theory, InlineData(0), InlineData(1), InlineData(5), InlineData(100)]
     public void MsgPackLight_RoundTrip(int count)
     {
         var models = CreateModels(count);
@@ -67,10 +67,10 @@ public sealed class BinarySerializerTests
         AssertEquivalent(BinarySerializers.MsgPackLightDeserializeBytes(bytes), models);
     }
 
-    [Fact]
-    public void MsgPackLight_ShouldBeWireCompatibleWith_MessagePack()
+    [Theory, InlineData(0), InlineData(10)]
+    public void MsgPackLight_ShouldBeWireCompatibleWith_MessagePack(int count)
     {
-        var models = CreateModels(10);
+        var models = CreateModels(count);
 
         // The benchmark compares both on the same bytes (MessagePackObject(true) => map format).
         AssertEquivalent(BinarySerializers.MsgPackLightDeserializeBytes(BinarySerializers.MessagePackSerializeBytes(models)), models);

@@ -55,11 +55,6 @@ sealed internal class SimpleModelsConverter : IMsgPackConverter<ICollection<Simp
             return null!;
         }
 
-        if (length is 0)
-        {
-            throw new SerializationException("Bad format");
-        }
-
         var result = new List<SimpleModel>((int)length);
         for (int i = 0; i < length; i++)
         {
