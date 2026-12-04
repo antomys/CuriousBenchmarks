@@ -418,9 +418,15 @@
               "type": "NameValueCollection + StringBuilder",
               "note": "Loops over a NameValueCollection and appends to a new StringBuilder."
             },
+            "QueryNvcThreadCachedStringBuilder": {
+              "type": "NameValueCollection + thread-cached StringBuilder",
+              "note": "Loops over a NameValueCollection and reuses a StringBuilder cached per thread."
+            },
             "QueryNvcStaticStringBuilder": {
-              "type": "NameValueCollection + shared StringBuilder",
-              "note": "Loops over a NameValueCollection and appends to one StringBuilder kept in a static field."
+              "archived": true,
+              "type": "NameValueCollection + shared StringBuilder (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs reuse one shared static StringBuilder. The thread-cached workload has a separate benchmark ID."
             },
             "QueryCustomBuilder": {
               "type": "Custom builder class",

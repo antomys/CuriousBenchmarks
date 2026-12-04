@@ -14,7 +14,8 @@ public static class QueryService
 
     private const char Ampersand = '&';
 
-    private readonly static StringBuilder StringBuilder = new();
+    [ThreadStatic]
+    private static StringBuilder? _cachedBuilder;
 
     private static int GetEscapedQueryLength(Dictionary<string, string> query)
     {
@@ -57,23 +58,30 @@ public static class QueryService
     }
 
     /// <summary>
-    ///     Constructs query from <see cref="NameValueCollection" /> using NameValueCollection and STATIC string builder.
+    ///     Constructs query from <see cref="NameValueCollection" /> using a string builder cached per thread.
     /// </summary>
     /// <param name="url">Input string url.</param>
     /// <param name="nameValueCollection"><see cref="NameValueCollection" /> of queries.</param>
     /// <returns>Constructed query string</returns>
     public static string QueryNvcStaticStringBuilder(string url, NameValueCollection nameValueCollection)
     {
-        foreach (var key in nameValueCollection.AllKeys)
+        var builder = _cachedBuilder ?? new StringBuilder();
+        _cachedBuilder = null;
+        try
         {
-            StringBuilder.Append(StringBuilder.Length > 1 ? Ampersand : QuestionMark);
-            StringBuilder.Append($"{System.Uri.EscapeDataString(key!)}={System.Uri.EscapeDataString(nameValueCollection[key]!)}");
+            foreach (var key in nameValueCollection.AllKeys)
+            {
+                builder.Append(builder.Length > 1 ? Ampersand : QuestionMark);
+                builder.Append($"{System.Uri.EscapeDataString(key!)}={System.Uri.EscapeDataString(nameValueCollection[key]!)}");
+            }
+
+            return $"{url}{builder}";
         }
-
-        var result = StringBuilder.ToString();
-        StringBuilder.Clear();
-
-        return $"{url}{result}";
+        finally
+        {
+            builder.Clear();
+            _cachedBuilder = builder;
+        }
     }
 
     /// <summary>

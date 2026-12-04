@@ -224,6 +224,36 @@ test('dry (smoke) runs are isolated from short runs, latest.json and trends', ()
   assert.match(checkSite(data), /site and data OK/);
 });
 
+test('the revised F09 workload starts a new baseline', async () => {
+  const { buildCatalog } = await import('../benchmark-catalog.mjs');
+  const base = tmp('f09-workload');
+  const data = path.join(base, 'data');
+  const suite = 'Benchmarks.QueryBuilder';
+  const type = 'QueryBuilderBenchmarks';
+  const archived = 'QueryNvcStaticStringBuilder';
+  const revised = 'QueryNvcThreadCachedStringBuilder';
+  const params = 'QueryCount=1';
+  const methods = buildCatalog(undefined, undefined, null).suites[suite][type].methods;
+  const active = Object.hasOwn(methods, revised) ? revised : archived;
+  const measure = (runId, method, mean) => {
+    const input = newInput(base, 'run-' + runId, [{ suite, tfm: 'net10.0',
+      cases: [{ type, method, params, mean, alloc: 64, error: 1 }] }]);
+    const result = run(data, input, { runId, ts: '2026-03-0' + runId + 'T00:00:00Z' });
+    return rowOf(data, result.id, suite);
+  };
+  measure(1, archived, 100);
+  const first = measure(2, active, 400);
+  const second = measure(3, active, 420);
+  assert.equal(first.v, 'N');
+  assert.equal(first.prevMean, null);
+  assert.equal(first.method, revised);
+  assert.equal(second.prevMean, 400);
+  const trend = JSON.parse(fs.readFileSync(path.join(data, 'trends', suite + '.json'), 'utf8'));
+  const means = method => trend.series[`${type}|${method}|${params}`]['ubuntu|net10.0'].map(point => point[1]);
+  assert.deepEqual(means(archived), [100]);
+  assert.deepEqual(means(revised), [400, 420]);
+});
+
 test('a missing measurement with an earlier value is "unavailable", not "new"; missing GC fields stay null', () => {
   const base = tmp('null'); const data = path.join(base, 'data');
   run(data, newInput(base, 'r1', [{ cases: [...c1(100), { type: 'T', method: 'Other', mean: 5, error: 1, alloc: 8 }] }]), { runId: 1, ts: '2026-04-01T00:00:00Z' });

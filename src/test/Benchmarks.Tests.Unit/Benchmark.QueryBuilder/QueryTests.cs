@@ -65,6 +65,16 @@ public sealed class QueryTests
         Assert.Equal(expectedQuery, actualQuery);
     }
 
+    [Fact]
+    public void QueryNvcStaticStringBuilder_RecoversAfterRejectedKey()
+    {
+        var invalid = new NameValueCollection { { null, "invalid" } };
+        var valid = new NameValueCollection { { "key", "value" } };
+
+        Assert.Throws<ArgumentNullException>(() => QueryService.QueryNvcStaticStringBuilder(DefaultUrl, invalid));
+        Assert.Equal($"{DefaultUrl}?key=value", QueryService.QueryNvcStaticStringBuilder(DefaultUrl, valid));
+    }
+
     /// <summary>
     ///     Testing of method <see cref="QueryService.QueryAspNetCore" />.
     /// </summary>
