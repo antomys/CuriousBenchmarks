@@ -5,7 +5,11 @@ namespace Benchmarks.Serializers.Json;
 
 public partial class Serializers
 {
-    private readonly static JsonConverter JsonConverter = new();
+    // A generated converter owns mutable working buffers.
+    [ThreadStatic]
+    private static JsonConverter? _converter;
+
+    private static JsonConverter Converter => _converter ??= new JsonConverter();
 
     // JsonSrcGen reuses the passed array only when its length equals the parsed element count (non-empty payloads),
     // otherwise it allocates a fresh one. A zero-length array is therefore never written to, so sharing it is safe
@@ -20,7 +24,7 @@ public partial class Serializers
     /// </returns>
     public static SimpleSrcGenModel?[]? JsonSrcGenDeserializeSimpleString(string testString)
     {
-        return JsonConverter.FromJson(EmptyDestination, testString);
+        return Converter.FromJson(EmptyDestination, testString);
     }
 
     /// <summary>
@@ -31,7 +35,7 @@ public partial class Serializers
     /// </returns>
     public static SimpleSrcGenModel?[]? JsonSrcGenDeserializeSimpleByte(byte[] testBytes)
     {
-        return JsonConverter.FromJson(EmptyDestination, testBytes);
+        return Converter.FromJson(EmptyDestination, testBytes);
     }
 
     /// <summary>
@@ -43,7 +47,7 @@ public partial class Serializers
     /// </returns>
     public static string JsonSrcGenSerializeSimpleString(SimpleSrcGenModel[] simpleSrcGenModels)
     {
-        return JsonConverter.ToJson(simpleSrcGenModels).ToString();
+        return Converter.ToJson(simpleSrcGenModels).ToString();
     }
 
     /// <summary>
@@ -54,6 +58,6 @@ public partial class Serializers
     /// </returns>
     public static byte[] JsonSrcGenSerializeSimpleByte(SimpleSrcGenModel[] simpleSrcGenModels)
     {
-        return JsonConverter.ToJsonUtf8(simpleSrcGenModels).ToArray();
+        return Converter.ToJsonUtf8(simpleSrcGenModels).ToArray();
     }
 }
