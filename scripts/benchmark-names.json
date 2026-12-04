@@ -360,11 +360,11 @@
               "compare": "Loop",
               "note": "Serializes each model of a list to a string with a for loop and collects the results."
             },
-            "ForArrayPool": {
-              "type": "for loop + ArrayPool",
+            "ForArrayPoolClearOnReturn": {
+              "type": "for loop + ArrayPool, clear on return",
               "op": "Serialize every model",
               "compare": "Loop",
-              "note": "Like the for loop, but collects the results in an array rented from ArrayPool."
+              "note": "Collects serialized results in a rented array, then clears its references on return. Earlier ForArrayPool rows timed the version without clearing."
             },
             "Foreach": {
               "type": "foreach loop",

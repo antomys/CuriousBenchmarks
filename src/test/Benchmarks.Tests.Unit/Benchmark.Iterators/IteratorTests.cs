@@ -9,6 +9,20 @@ namespace Benchmarks.Tests.Unit.Benchmark.Iterators;
 /// </summary>
 public sealed class IteratorTests
 {
+    [Fact]
+    public void ForArrayPool_PreservesInputPositions()
+    {
+        var model = new SimpleModel { TestInd = 7, TestString = "current" };
+        List<SimpleModel> inputs = [model, null!, model];
+
+        var output = inputs.ForArrayPool();
+
+        Assert.Equal(inputs.For(), output);
+        Assert.Null(output[1]);
+        Assert.Null(Assert.Single(new List<SimpleModel> { null! }.ForArrayPool()));
+        Assert.Empty(new List<SimpleModel>().ForArrayPool());
+    }
+
     /// <summary>
     ///     Unit testing method "IterationService.For".
     /// </summary>

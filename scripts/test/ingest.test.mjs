@@ -312,6 +312,36 @@ test('--prune removes runs and recomputes comparisons', () => {
   assert.match(checkSite(data), /site and data OK/);
 });
 
+test('the revised F10 workload starts a new baseline', async () => {
+  const { buildCatalog } = await import('../benchmark-catalog.mjs');
+  const base = tmp('f10-workload');
+  const data = path.join(base, 'data');
+  const suite = 'Benchmarks.Iterators';
+  const type = 'IteratorBenchmarks';
+  const archived = 'ForArrayPool';
+  const revised = 'ForArrayPoolClearOnReturn';
+  const params = 'Size=10';
+  const methods = buildCatalog(undefined, undefined, null).suites[suite][type].methods;
+  const active = Object.hasOwn(methods, revised) ? revised : archived;
+  const measure = (runId, method, mean) => {
+    const input = newInput(base, 'run-' + runId, [{ suite, tfm: 'net10.0',
+      cases: [{ type, method, params, mean, alloc: 64, error: 1 }] }]);
+    const result = run(data, input, { runId, ts: '2026-03-0' + runId + 'T00:00:00Z' });
+    return rowOf(data, result.id, suite);
+  };
+  measure(1, archived, 100);
+  const first = measure(2, active, 400);
+  const second = measure(3, active, 420);
+  assert.equal(first.v, 'N');
+  assert.equal(first.prevMean, null);
+  assert.equal(first.method, revised);
+  assert.equal(second.prevMean, 400);
+  const trend = JSON.parse(fs.readFileSync(path.join(data, 'trends', suite + '.json'), 'utf8'));
+  const means = method => trend.series[`${type}|${method}|${params}`]['ubuntu|net10.0'].map(point => point[1]);
+  assert.deepEqual(means(archived), [100]);
+  assert.deepEqual(means(revised), [400, 420]);
+});
+
 test('rebuild is idempotent', () => {
   const base = tmp('idem'); const data = path.join(base, 'data');
   run(data, newInput(base, 'a', [{ cases: c1(100) }]), { runId: 1, ts: '2026-07-01T00:00:00Z' });
