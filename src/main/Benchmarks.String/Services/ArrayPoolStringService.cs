@@ -149,7 +149,7 @@ public static class ArrayPoolStringService
 
         try
         {
-            BuildPart(input1, resultSpan, ref currentPosition, Constants.LinkDelimiter);
+            BuildPart(input1, resultSpan, ref currentPosition);
 
             RemoveSpaces(resultSpan, ref currentPosition);
 

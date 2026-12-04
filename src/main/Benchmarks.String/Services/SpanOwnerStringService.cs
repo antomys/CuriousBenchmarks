@@ -260,7 +260,7 @@ public static class SpanOwnerStringService
 
     private static string BuildString(string input1, Span<char> resultSpan, ref int currentPosition)
     {
-        BuildPart(input1, resultSpan, ref currentPosition, Constants.LinkDelimiter);
+        BuildPart(input1, resultSpan, ref currentPosition);
 
         RemoveSpaces(resultSpan, ref currentPosition);
 
