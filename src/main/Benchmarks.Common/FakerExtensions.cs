@@ -84,6 +84,25 @@ public static class FakerExtensions
     }
 
     /// <summary>
+    ///     Generates a sequence that has no Count property and no indexer: a compiler-generated iterator over the items.
+    ///     LINQ has to enumerate it, unlike the <see cref="List{T}" /> returned by <see cref="GetEnumerable{T}" />.
+    /// </summary>
+    /// <param name="faker">Bogus faker.</param>
+    /// <param name="action">Factory of one item.</param>
+    /// <param name="count">Number of items.</param>
+    /// <typeparam name="T">Item type.</typeparam>
+    /// <returns>Lazily enumerated items.</returns>
+    public static IEnumerable<T> GetLazyEnumerable<T>(this Faker faker, Func<Faker, T> action, int count)
+    {
+        return Iterate(faker.GetArray(action, count));
+
+        static IEnumerable<T> Iterate(T[] items)
+        {
+            foreach (var item in items) yield return item;
+        }
+    }
+
+    /// <summary>
     ///     Generates fake dictionary.
     /// </summary>
     /// <param name="faker"><see cref="Faker{T}" />.</param>

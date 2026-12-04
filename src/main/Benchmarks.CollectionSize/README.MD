@@ -43,6 +43,8 @@ Host: .NET 9.0.6 (X64 RyuJIT AVX2)
 
 All tests run on a collection of 10 000 integers.
 
+The `Enumerable` rows below were measured on a `List<T>` typed as `IEnumerable<T>`. LINQ reads its `Count` property, so `Count()` and `Any()` do not enumerate it. The `LazyEnumerable` benchmarks use an iterator sequence without a `Count` property, where `Count()` walks every item. They have no rows in these historical tables.
+
 <a name="any-on-empty-collections"></a>
 
 ### Any on Empty Collections

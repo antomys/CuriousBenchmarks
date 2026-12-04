@@ -24,4 +24,9 @@ public sealed class TestCollections
     ///     Collection of <see cref="IEnumerable{T}" /> type.
     /// </summary>
     public IEnumerable<string> TestIEnumerable { get; init; }
+
+    /// <summary>
+    ///     Iterator sequence of <see cref="IEnumerable{T}" /> type without a Count property.
+    /// </summary>
+    public IEnumerable<string> TestLazyEnumerable { get; init; }
 }
