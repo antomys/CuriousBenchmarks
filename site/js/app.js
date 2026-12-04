@@ -1074,7 +1074,11 @@
       w.winners.forEach(function (o) { wins[o]++; });
       oses.forEach(function (o, i) { var rt = M.ratio(vals[i], w.best); if (rt !== null) ratios[o].push(rt); });
     });
-    return { n: n, wins: wins, ratios: ratios, stale: cg.stale };
+    var freshOses = cg.fresh.map(function (g) { return g.os; });
+    var allRatios = n > 0 && freshOses.every(function (o) { return ratios[o].length === n; });
+    var scores = {};
+    freshOses.forEach(function (o) { if (allRatios) scores[o] = M.geomean(ratios[o]); });
+    return { n: n, wins: wins, scores: scores, freshOses: freshOses, stale: cg.stale };
   }
 
   /**
@@ -1119,18 +1123,18 @@
       var row = { label: { type: M.suiteTitle(state.catalog, s) }, cells: {} };
       tfms.forEach(function (t) {
         var x = msum[s][t] = machineSummary(groups, s, t, oses, metric);
-        oses.forEach(function (o) { var gm = x.n ? M.geomean(x.ratios[o]) : null; if (gm) row.cells[o + '|' + t] = { mean: gm }; });
+        oses.forEach(function (o) { var gm = x.scores[o]; if (gm) row.cells[o + '|' + t] = { mean: gm }; });
       });
       mset.rows.push(row);
     });
     html += '<section aria-labelledby="h-os"><h2 id="h-os">' + (metric === 'alloc' ? 'Which machine allocates least?' : 'Which machine is fastest?') + '</h2>' +
       compareChart(mset, { oses: oses, tfms: tfms }, 'mean', {
         fmt: function (v) { return v === 0 ? '0' : M.fmtRatio(v); }, unitText: 'times the best machine', keepOrder: true, bestPerRow: true,
-        label: 'Each machine against the best one per suite: 1.00 means it was always the best. Bars ' + M.tfmLabel(tfms[tfms.length - 1]) + ', ticks ' + M.tfmLabel(tfms[0]) + '. The table below lists the same numbers.'
+        label: 'Ratios to the best machine over jointly comparable measurements. Bars ' + M.tfmLabel(tfms[tfms.length - 1]) + ', ticks ' + M.tfmLabel(tfms[0]) + '. The table below lists the same numbers.'
       }) +
       '<p class="cc-legend"><span class="lg"><span class="cc-key bar" aria-hidden="true"></span>' + esc(M.tfmLabel(tfms[tfms.length - 1])) + '</span>' +
       (tfms.length > 1 ? '<span class="lg"><span class="cc-key tick" aria-hidden="true"></span>' + esc(M.tfmLabel(tfms[0])) + '</span>' : '') +
-      '<span class="lg"><span class="cc-key best" aria-hidden="true"></span>Best machine for the suite</span><span class="lg">1.00\u00D7 = always the ' + (metric === 'alloc' ? 'smallest' : 'fastest') + '; shorter is better</span></p>' +
+      '<span class="lg"><span class="cc-key best" aria-hidden="true"></span>Lowest geometric mean</span><span class="lg">Lower ratios are better</span></p>' +
       '<details class="cc-table"><summary>Table: ratios and wins per machine</summary><div class="table-wrap"><table class="summary matrix-sum"><caption class="sr-only">Each operating system compared with the best one, per suite and .NET version</caption><thead>' +
       '<tr><th scope="col" rowspan="2">Suite</th>' + tfms.map(function (t) { return '<th scope="colgroup" colspan="' + oses.length + '" class="mx-os">' + esc(M.tfmLabel(t)) + '</th>'; }).join('') + '</tr><tr>' +
       tfms.map(function () { return oses.map(function (o, i) { return '<th scope="col" class="num' + (i === 0 ? ' mx-first' : '') + '">' + esc(M.osLabel(o)) + '</th>'; }).join(''); }).join('') + '</tr></thead><tbody>' +
@@ -1138,17 +1142,17 @@
         return '<tr><th scope="row"><a href="' + href('suite', { s: s, metric: metric }) + '">' + esc(M.suiteTitle(state.catalog, s)) + '</a></th>' + tfms.map(function (t) {
           var x = msum[s][t];
           if (x.stale.length) excluded.push(M.suiteTitle(state.catalog, s) + ' with ' + M.tfmLabel(t) + ': ' + staleNote(x.stale, 'os'));
-          var gms = oses.map(function (o) { return M.geomean(x.ratios[o]); });
+          var gms = oses.map(function (o) { return x.scores[o]; });
           var top = Math.min.apply(null, gms.filter(function (g) { return g; }).concat([Infinity]));
           return oses.map(function (o, i) {
             var gm = gms[i];
-            if (!x.n || !gm) return '<td class="num gap' + (i === 0 ? ' mx-first' : '') + '">–</td>';
-            return '<td class="num' + (i === 0 ? ' mx-first' : '') + (gm === top ? ' best' : '') + '">' + ratioText(gm, true) + '<small class="sub">best in ' + num(x.wins[o]) + ' of ' + num(x.n) + '</small></td>';
+            if (!x.n || x.freshOses.indexOf(o) === -1) return '<td class="num gap' + (i === 0 ? ' mx-first' : '') + '">–</td>';
+            return '<td class="num' + (i === 0 ? ' mx-first' : '') + (gm === top ? ' best' : '') + '">' + (gm ? ratioText(gm, true) : 'n/a') + '<small class="sub">best in ' + num(x.wins[o]) + ' of ' + num(x.n) + '</small></td>';
           }).join('');
         }).join('') + '</tr>';
       }).join('') + '</tbody></table></div></details>' +
-      '<p class="hint">For each benchmark the best machine gets 1.00× and the others their ' + (metric === 'alloc' ? 'allocation' : 'time') + ' divided by the best. The figure is the geometric mean of those ratios, so 1.00× means the machine was always the best. ' +
-      'Bold marks the best machine of the row. This compares whole machines: macOS runners are Apple Silicon, Ubuntu and Windows runners are x64 virtual machines.</p></section>';
+      '<p class="hint">For each benchmark the best machine gets 1.00× and the others their ' + (metric === 'alloc' ? 'allocation' : 'time') + ' divided by the best. Ratios are shown only when every included machine has a defined ratio for every compared case. ' +
+      'Bold marks the lowest geometric mean of the row. This compares whole machines: macOS runners are Apple Silicon, Ubuntu and Windows runners are x64 virtual machines.</p></section>';
     if (excluded.length) html += '<details><summary>Left out because they were measured on another commit or job</summary><ul class="excluded">' + excluded.map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul></details>';
     return Promise.resolve(html);
   }
