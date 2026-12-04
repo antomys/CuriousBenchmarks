@@ -230,21 +230,21 @@
           "compare": "Method",
           "params": {
             "GenerationSize": {
-              "label": "Items"
+              "label": "Items per batch"
             }
           },
           "methods": {
             "GroupByTake": {
               "type": "GroupBy",
-              "note": "Groups the models by key with GroupBy, then selects one InnerModel per group."
+              "note": "Groups the models by key with GroupBy, then looks up the same dictionary entry for each group."
             },
             "DistinctByTake": {
               "type": "DistinctBy",
-              "note": "Keeps the first model per key with DistinctBy, then selects one InnerModel per model."
+              "note": "Keeps the first model per key with DistinctBy, then looks up the same dictionary entry for each retained model."
             },
             "DistinctTake": {
               "type": "Select + Distinct",
-              "note": "Projects the keys with Select and removes duplicates with Distinct, then selects one InnerModel per key."
+              "note": "Projects the keys with Select and removes duplicates with Distinct, then looks up the same dictionary entry for each key."
             }
           },
           "why": "GroupBy is often used only to get one item per key, which builds a group for every key. DistinctBy (since .NET 6) and Select + Distinct do the same job with less bookkeeping. This shows the difference in time and memory."
