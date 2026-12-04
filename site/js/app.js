@@ -870,9 +870,9 @@
    * One comparison table: rows = the variants that do the same job (e.g. T[], List<T>, ICollection<T>),
    * columns = every OS x .NET version. Each cell has the value and a bar on one scale shared by the whole
    * table, so a glance down a column compares the variants and a glance along a row compares the machines.
-   * The fastest variant of each column is marked; under each .NET 11 value is its change against .NET 10.
+   * The fastest variant of each column is marked. Matched .NET 11 values show their change against .NET 10.
    */
-  function compareTable(set, cols, metric, captionText) {
+  function compareTable(set, cols, metric, captionText, runtimePairs) {
     var vals = [];
     set.rows.forEach(function (c) { cols.cols.forEach(function (k) { var r = c.cells[k.key]; if (r && M.isNum(M.metricValue(r, metric))) vals.push(M.metricValue(r, metric)); }); });
     var unit = M.columnUnit(vals, metric);
@@ -898,7 +898,7 @@
           var v = M.metricValue(r, metric);
           var isBest = best[k.key].indexOf(c.key) >= 0 && best[k.key].length < set.rows.length;
           var w = max > 0 ? Math.max(v > 0 ? 1.5 : 0, v / max * 100) : 0;
-          var delta = k.tfm === 'net11.0' ? runtimeDelta(c.cells[k.os + '|net10.0'], r, metric) : '';
+          var delta = k.tfm === 'net11.0' && runtimePairs[k.os] ? runtimeDelta(c.cells[k.os + '|net10.0'], r, metric) : '';
           return '<td class="num mx-cell' + first + (isBest ? ' best' : '') + '"' + (metric !== 'alloc' && M.isNum(r.error) && r.error > 0 ? ' title="± ' + esc(unit.fmt(r.error) + ' ' + unit.unit) + ' (99.9% confidence)"' : '') + '>' +
             '<span class="mx-val"><span>' + esc(unit.fmt(v)) + (isBest ? '<span class="sr-only"> (' + (metric === 'alloc' ? 'least in this column' : 'fastest in this column') + ')</span>' : '') + '</span>' + delta + '</span>' +
             '<span class="mx-bar" aria-hidden="true"><span style="width:' + w.toFixed(1) + '%"></span></span></td>';
@@ -928,7 +928,14 @@
     }
     var cols = legColumns(gs, s);
     var matrix = M.compareMatrix(gs, s, state.catalog);
-    html += '<p class="lead">Each chart puts every variant on every operating system on one scale, fastest first. Under each chart, the table gives exact values and the change from .NET 10, in colour only when it is larger than the noise band.</p>' +
+    var runtimePairs = {};
+    cols.oses.forEach(function (os) {
+      var common = M.comparableGroups(gs, s, 'tfm', os);
+      runtimePairs[os] = common.ref && common.ref.sha && common.ref.job &&
+        common.fresh.some(function (g) { return g.tfm === 'net10.0'; }) &&
+        common.fresh.some(function (g) { return g.tfm === 'net11.0'; });
+    });
+    html += '<p class="lead">Each chart puts every variant on every operating system on one scale, fastest first. Under each chart, the table gives exact values and the change from .NET 10 when both runtimes use the same commit and job.</p>' +
       compareLegend(cols, metric);
 
     var refs = M.uniq(gs.map(function (g) { return (g.sha7 || '?') + ' · ' + (g.job || '?') + ' job'; }));
@@ -954,7 +961,7 @@
         if (head) html += '<h3>' + esc(head) + '</h3>';
         html += compareChart(set, cols, metric) +
           '<details class="cc-table"><summary>Table: exact values and the change from .NET 10</summary>' +
-          compareTable(set, cols, metric, cls.info.title + (head ? ', ' + head : '') + ': ' + (metric === 'alloc' ? 'memory' : 'time') + ' per operation on every OS and .NET version') + '</details>';
+          compareTable(set, cols, metric, cls.info.title + (head ? ', ' + head : '') + ': ' + (metric === 'alloc' ? 'memory' : 'time') + ' per operation on every OS and .NET version', runtimePairs) + '</details>';
       });
       html += '<details class="stats"><summary>Full BenchmarkDotNet statistics</summary>' + gs.map(function (g) {
         var rows = g.rows.filter(function (r) { return r.type === cls.type; }).map(function (r) { r.suite = s; return r; });
