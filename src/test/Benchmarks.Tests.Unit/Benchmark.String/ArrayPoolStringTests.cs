@@ -121,4 +121,27 @@ public sealed class ArrayPoolStringTests
         // Act + Assert
         Assert.Throws<ArgumentNullException>(() => ArrayPoolStringService.Contains(null, c => c is randomChar));
     }
+
+    /// <summary>
+    ///     A single input has no following part, so the slug must not end with the delimiter.
+    /// </summary>
+    [Theory]
+    [InlineData("abc def  ", "abc-def")]
+    [InlineData("Abc  ", "abc")]
+    [InlineData("abc", "abc")]
+    public void ToLinkFormat_SingleInput_HasNoTrailingDelimiter(string input, string expected)
+    {
+        Assert.Equal(expected, ArrayPoolStringService.ToLinkFormat(input));
+    }
+
+    /// <summary>
+    ///     The single-input result must not depend on the capacity of the stack or rented buffer.
+    /// </summary>
+    [Theory, InlineData(10), InlineData(63), InlineData(64), InlineData(65), InlineData(70), InlineData(100), InlineData(128), InlineData(129)]
+    public void ToLinkFormat_SingleInput_KeepsItsLength(int length)
+    {
+        var input = new string('a', length);
+
+        Assert.Equal(input, ArrayPoolStringService.ToLinkFormat(input));
+    }
 }
