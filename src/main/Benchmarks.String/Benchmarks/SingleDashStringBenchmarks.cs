@@ -22,26 +22,26 @@ public class SingleDashStringBenchmarks : BenchmarkBase
     ///     Dash format with SpanOwner.
     /// </summary>
     [BenchmarkCategory(Group.DashView), Benchmark]
-    public void DashFormatSpanOwner()
+    public string DashFormatSpanOwnerString()
     {
-        SpanOwnerStringService.ToDashFormat(TestStringArray.Values).Consume(Consumer);
+        return SpanOwnerStringService.ToDashFormat(TestStringArray.Values);
     }
 
     /// <summary>
     ///     Dash format with SpanOwner.
     /// </summary>
     [BenchmarkCategory(Group.DashView), Benchmark]
-    public void DashFormatRegex()
+    public string DashFormatRegexString()
     {
-        RegexStringService.ToDashFormat(TestStringArray.Values).Consume(Consumer);
+        return RegexStringService.ToDashFormat(TestStringArray.Values);
     }
 
     /// <summary>
     ///     Dash format with ArrayPool.
     /// </summary>
     [BenchmarkCategory(Group.DashView), Benchmark]
-    public void DashFormatArrayPool()
+    public string DashFormatArrayPoolString()
     {
-        ArrayPoolStringService.ToDashFormat(TestStringArray.Values).Consume(Consumer);
+        return ArrayPoolStringService.ToDashFormat(TestStringArray.Values);
     }
 }

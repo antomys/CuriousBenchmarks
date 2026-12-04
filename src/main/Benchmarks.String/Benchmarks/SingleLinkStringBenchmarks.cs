@@ -16,26 +16,26 @@ public class SingleLinkStringBenchmarks : BenchmarkBase
     ///     Generates link format with SpanOwner.
     /// </summary>
     [BenchmarkCategory(Group.LinkFormat), Benchmark]
-    public void LinkFormatSpanOwner()
+    public string LinkFormatSpanOwnerString()
     {
-        SpanOwnerStringService.ToLinkFormat(TestStringArray.Values).Consume(Consumer);
+        return SpanOwnerStringService.ToLinkFormat(TestStringArray.Values);
     }
 
     /// <summary>
     ///     Generates link format with regex.
     /// </summary>
     [BenchmarkCategory(Group.LinkFormat), Benchmark]
-    public void LinkFormatRegex()
+    public string LinkFormatRegexString()
     {
-        RegexStringService.ToLinkFormat(TestStringArray.Values).Consume(Consumer);
+        return RegexStringService.ToLinkFormat(TestStringArray.Values);
     }
 
     /// <summary>
     ///     Generate with ArrayPool.
     /// </summary>
     [BenchmarkCategory(Group.LinkFormat), Benchmark]
-    public void LinkFormatArrayPool()
+    public string LinkFormatArrayPoolString()
     {
-        ArrayPoolStringService.ToLinkFormat(TestStringArray.Values).Consume(Consumer);
+        return ArrayPoolStringService.ToLinkFormat(TestStringArray.Values);
     }
 }
