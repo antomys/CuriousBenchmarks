@@ -26,36 +26,7 @@ public static class UriCombineService
     /// <returns>Constructed and concatenated new <see cref="Uri" />.</returns>
     public static System.Uri UriSpan(System.Uri absoluteUri, string relativePath)
     {
-        if (string.IsNullOrEmpty(relativePath)) throw new UriFormatException(nameof(relativePath));
-
-        var resultString = string.Create(absoluteUri.AbsoluteUri.Length + relativePath.Length,
-            (absoluteUri.AbsoluteUri, relativePath),
-            (span, tuple) =>
-            {
-                var (uri, path) = tuple;
-                var index = 0;
-
-                uri.CopyTo(span);
-                index += uri.Length;
-
-                if (uri[^1] is not UriDelimiter) span[index++] = UriDelimiter;
-
-                if (path[0] is not UriDelimiter)
-                {
-                    path.CopyTo(span[index..]);
-
-                    return;
-                }
-
-                if (path[1] is UriDelimiter) throw new UriFormatException(nameof(relativePath));
-
-                path[1..].CopyTo(span[index..]);
-            });
-
-        var endIndex = resultString.IndexOf('\0');
-
-        if (endIndex is not -1) resultString = resultString[..endIndex];
-        return new System.Uri(resultString);
+        return StringUriCombineService.UriSpan(absoluteUri.AbsoluteUri, relativePath);
     }
 
     /// <summary>
@@ -86,11 +57,10 @@ public static class UriCombineService
         var uri = absoluteUri.AbsoluteUri; //a calculated property, better cache it
         var baseUri = uri.EndsWith(UriDelimiter) ? uri : uri + UriDelimiter;
 
-        var relative = relativePath.StartsWith(UriDelimiter)
-            ? relativePath[1] is not UriDelimiter
-                ? relativePath[1..]
-                : throw new UriFormatException(nameof(relativePath))
-            : relativePath;
+        if (relativePath.StartsWith("//", StringComparison.Ordinal))
+            throw new UriFormatException(nameof(relativePath));
+
+        var relative = relativePath.StartsWith(UriDelimiter) ? relativePath[1..] : relativePath;
 
         return new System.Uri(baseUri + relative);
     }
