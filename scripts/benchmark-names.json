@@ -599,14 +599,14 @@
             },
             "ZeroFormatter": {
               "type": "ZeroFormatter",
-              "note": "Deserializes the models with ZeroFormatter."
+              "note": "Returns a ZeroFormatter collection. The first read of its model fields can do additional work outside the timing."
             },
             "FlatBuffers": {
               "type": "FlatBuffers",
               "note": "Only opens the FlatBuffers root table. It does not build model objects, so it is not a like-for-like comparison."
             }
           },
-          "why": "Binary formats are picked for speed and size, but the libraries differ a lot in how they read data back. The same models are read by each library. FlatBuffers reads lazily, so its numbers are not like-for-like."
+          "why": "Binary formats are picked for speed and size, but the libraries differ a lot in how they read data back. The libraries use the same source records. FlatBuffers returns a root view, and ZeroFormatter can defer field reads. Compare these rows as time to return the result."
         }
       }
     },
