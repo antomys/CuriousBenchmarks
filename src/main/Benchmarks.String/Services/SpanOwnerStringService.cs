@@ -131,7 +131,7 @@ public static class SpanOwnerStringService
 
         var currentPosition = 0;
 
-        if (isStackAlloc)
+        if (!isStackAlloc)
         {
             using var array = SpanOwner<char>.Allocate(overallLength);
             var resultSpan = array.Span;
@@ -151,7 +151,7 @@ public static class SpanOwnerStringService
 
         var currentPosition = 0;
 
-        if (isStackAlloc)
+        if (!isStackAlloc)
         {
             using var array = SpanOwner<char>.Allocate(overallLength);
             var resultSpan = array.Span;
