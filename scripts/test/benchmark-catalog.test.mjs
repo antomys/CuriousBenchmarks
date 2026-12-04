@@ -235,6 +235,27 @@ test('archived query cards retain the original builder without linking current c
   assert.ok(current.sourcePath);
 });
 
+test('span loops that read the span have new IDs and the old IDs are archived', () => {
+  const suite = 'Benchmarks.Iterators';
+  const type = 'IteratorBenchmarks';
+  const source = buildCatalog(undefined, undefined, null).suites[suite][type].methods;
+  const catalog = M.sanitizeCatalog(buildCatalog());
+  assert.deepEqual(catalog.issues, []);
+  for (const collection of ['Array', 'List']) {
+    const archived = 'SpanFor' + collection, current = 'SpanIndexedFor' + collection;
+    assert.ok(Object.hasOwn(source, current), current + ' is a [Benchmark] method');
+    assert.ok(!Object.hasOwn(source, archived), archived + ' is no longer measured');
+    assert.match(source[current].serviceCode, /sumResult \+= array\[i\]/);
+    const old = M.catalogEntry(catalog, suite, type, archived).entry;
+    assert.match(old.summary, /Archived runs/);
+    assert.equal(old.sourcePath, null);
+    const now = M.catalogEntry(catalog, suite, type, current).entry;
+    assert.match(now.summary, /reads each item from the span/);
+    assert.ok(now.sourcePath);
+    assert.notEqual(now.op, old.op, 'archived rows must not share a comparison group with current rows');
+  }
+});
+
 test('applyNames sets title, facets and note, and puts curated methods first', () => {
   const cat = { suites: { 'Benchmarks.D': { K: { methods: { B: { title: 'B', summary: 'parsed' }, A: { title: 'A' }, Z: { title: 'Z' } } } } } };
   applyNames(cat, { suites: { 'Benchmarks.D': { title: 'Demo', classes: { K: { title: 'Kay', compare: 'Thing', methods: {

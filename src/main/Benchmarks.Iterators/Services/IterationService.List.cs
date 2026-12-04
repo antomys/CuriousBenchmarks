@@ -72,7 +72,7 @@ public static partial class IterationService
 
         for (var i = 0; i < array.Length; i++)
         {
-            sumResult += inputList[i];
+            sumResult += array[i];
         }
 
         return sumResult;

@@ -54,7 +54,7 @@ public partial class IteratorBenchmarks
     ///     Testing with '.AsSpan + for' methods.
     /// </summary>
     [BenchmarkCategory(Group.List), Benchmark(Description = "AsSpan + For")]
-    public int SpanForList()
+    public int SpanIndexedForList()
     {
         return TestList.SpanFor();
     }

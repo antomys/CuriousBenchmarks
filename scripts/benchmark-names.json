@@ -279,10 +279,16 @@
               "op": "foreach (ref)",
               "note": "Sums an int[] with foreach over a span, reading each item by reference."
             },
-            "SpanForArray": {
+            "SpanIndexedForArray": {
               "type": "int[]",
               "op": "AsSpan() + for",
-              "note": "Takes inputArray.AsSpan() for the loop bound, but the loop body reads inputArray[i], so this is effectively a plain for loop."
+              "note": "Takes inputArray.AsSpan() and sums it with a for loop that reads each item from the span."
+            },
+            "SpanForArray": {
+              "archived": true,
+              "type": "int[] (archive)",
+              "op": "AsSpan() + for, previous workload",
+              "note": "Archived runs took the span for the loop bound and read inputArray[i] in the loop body, which is a plain for loop. The span-reading loop has a separate benchmark ID."
             },
             "LinqArray": {
               "type": "int[]",
@@ -309,10 +315,16 @@
               "op": "foreach (ref)",
               "note": "Sums a List<int> with foreach over CollectionsMarshal.AsSpan, reading each item by reference."
             },
-            "SpanForList": {
+            "SpanIndexedForList": {
               "type": "List<int>",
               "op": "AsSpan() + for",
-              "note": "Takes CollectionsMarshal.AsSpan(list) for the loop bound, but the loop body reads list[i], so this is effectively a plain for loop."
+              "note": "Takes CollectionsMarshal.AsSpan(list) and sums it with a for loop that reads each item from the span."
+            },
+            "SpanForList": {
+              "archived": true,
+              "type": "List<int> (archive)",
+              "op": "AsSpan() + for, previous workload",
+              "note": "Archived runs took the span for the loop bound and read list[i] through the List<int> indexer in the loop body. The span-reading loop has a separate benchmark ID."
             },
             "LinqList": {
               "type": "List<int>",
