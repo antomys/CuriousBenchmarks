@@ -18,6 +18,9 @@ public class BenchmarkBase
     /// <summary>
     ///     Benchmark Consumer.
     /// </summary>
+    // Every benchmark runs in its own process and repeats this setup. A fixed seed gives each one the same input.
+    private const int Seed = 20240426;
+
     protected readonly Consumer Consumer = new();
 
     /// <summary>
@@ -43,6 +46,7 @@ public class BenchmarkBase
         var to = IsStack ? 100 : 20;
 
         TestStringArray = new Faker<StringsTestModel>()
+            .UseSeed(Seed)
             .RuleFor(x => x.Values, y => [y.Random.String2(from, to), y.Random.String2(from, to)])
             .Generate(1)[0];
     }

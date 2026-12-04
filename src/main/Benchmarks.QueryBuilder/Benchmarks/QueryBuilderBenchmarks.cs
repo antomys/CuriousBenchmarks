@@ -15,6 +15,9 @@ namespace Benchmarks.QueryBuilder.Benchmarks;
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByParams), MarkdownExporterAttribute.GitHub, CsvMeasurementsExporter, ExcludeFromCodeCoverage]
 public class QueryBuilderBenchmarks
 {
+    // Every benchmark runs in its own process and repeats this setup. A fixed seed gives each one the same input.
+    private const int Seed = 20240426;
+
     private const string Url = "https://localhost";
 
     // Note: Shutting up compiler. Method below assures that there will be no methods with null.
@@ -45,7 +48,7 @@ public class QueryBuilderBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        var faker = new Faker();
+        var faker = new Faker { Random = new Randomizer(Seed) };
 
         _testDictionary = new Dictionary<string, string>(QueryCount);
         _queryValueStringBuilder = new QueryValueStringBuilder();

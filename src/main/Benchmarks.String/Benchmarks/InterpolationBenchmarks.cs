@@ -16,6 +16,9 @@ namespace Benchmarks.String.Benchmarks;
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByParams), MarkdownExporterAttribute.GitHub, CsvMeasurementsExporter, ExcludeFromCodeCoverage]
 public class InterpolationBenchmarks
 {
+    // Every benchmark runs in its own process and repeats this setup. A fixed seed gives each one the same input.
+    private const int Seed = 20240426;
+
     private readonly Consumer _consumer = new();
 
     private List<InterpolationModel> _interpolationModel = null!;
@@ -36,6 +39,7 @@ public class InterpolationBenchmarks
     {
         _interpolationModel =
             new Faker<InterpolationModel>()
+                .UseSeed(Seed)
                 .RuleFor(x => x.FirstValue, y => y.Random.String2(10))
                 .RuleFor(x => x.SecondValue, y => y.Random.String2(10))
                 .Generate(OperationsCount);

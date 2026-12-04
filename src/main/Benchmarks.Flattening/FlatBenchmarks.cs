@@ -15,11 +15,14 @@ public class FlatBenchmarks
     /// </summary>
     private UnflatModel _model = null!;
 
+    // Every benchmark runs in its own process and repeats this setup. A fixed seed gives each one the same input.
+    private const int Seed = 20240426;
+
     /// <summary>
     ///     Global setup of private fields.
     /// </summary>
     [GlobalSetup]
-    public void Setup() => SetupCore(seed: null);
+    public void Setup() => SetupCore(Seed);
 
     public void SetupWithSeed(int seed) => SetupCore(seed);
 

@@ -12,6 +12,9 @@ namespace Benchmarks.SortArrayByArray;
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), ExcludeFromCodeCoverage]
 public class SortBenchmarks
 {
+    // Every benchmark runs in its own process and repeats this setup. A fixed seed gives each one the same input.
+    private const int Seed = 20240426;
+
     private TestModel[] _models = [];
     private string[] _ids = [];
     
@@ -47,7 +50,7 @@ public class SortBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        var faker = new Faker<TestModel>();
+        var faker = new Faker<TestModel>().UseSeed(Seed);
 
         _models = faker
             .RuleFor(testModel => testModel.TestNumber, fakerSetter => fakerSetter.Random.Int(-100000, 100000))
@@ -64,7 +67,7 @@ public class SortBenchmarks
         _ids = anotherModels
             .Select(model => model.Id)
             .Union(_models.Select(model => model.Id))
-            .Randomize()
+            .Randomize(new Random(Seed))
             .ToArray();
     }
 
