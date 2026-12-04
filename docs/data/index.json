@@ -1,7 +1,7 @@
 {
  "schema": 2,
- "updated": "2026-12-04T03:14:30.932Z",
- "latest": "20261204T031016Z_0d1702e_r47257143486a1",
+ "updated": "2026-12-04T04:13:18.662Z",
+ "latest": "20261204T031453Z_14577d1_r47257722406a1",
  "suites": [
   "Benchmarks.CollectionSize",
   "Benchmarks.DynamicPredicateParser",
@@ -17,6 +17,63 @@
   "Benchmarks.String"
  ],
  "runs": [
+  {
+   "id": "20261204T031453Z_14577d1_r47257722406a1",
+   "file": "runs/20261204T031453Z_14577d1_r47257722406a1.json",
+   "timestamp": "2026-12-04T03:14:53.000Z",
+   "sha": "14577d167af79512ba8a30e2997b176eee9f2721",
+   "sha7": "14577d1",
+   "ref": "refs/heads/master",
+   "event": "push",
+   "runId": 47257722406,
+   "runAttempt": 1,
+   "runUrl": "https://github.com/antomys/CuriousBenchmarks/actions/runs/47257722406",
+   "commitUrl": "https://github.com/antomys/CuriousBenchmarks/commit/14577d167af79512ba8a30e2997b176eee9f2721",
+   "job": "short",
+   "smoke": false,
+   "superseded": null,
+   "sample": false,
+   "note": null,
+   "suites": [
+    "Benchmarks.CollectionSize",
+    "Benchmarks.DynamicPredicateParser",
+    "Benchmarks.Enum",
+    "Benchmarks.Flattening",
+    "Benchmarks.GroupByVsDistinct",
+    "Benchmarks.Iterators",
+    "Benchmarks.QueryBuilder",
+    "Benchmarks.Serializers.Binary",
+    "Benchmarks.Serializers.Json",
+    "Benchmarks.SortArrayByArray",
+    "Benchmarks.Stopwatch",
+    "Benchmarks.String"
+   ],
+   "os": [
+    "macos",
+    "ubuntu",
+    "windows"
+   ],
+   "tfms": [
+    "net10.0",
+    "net11.0"
+   ],
+   "counts": {
+    "cases": 2646,
+    "regressions": 218,
+    "improvements": 82,
+    "unchanged": 2297,
+    "new": 49,
+    "unavailable": 0,
+    "allocRegressions": 40,
+    "allocImprovements": 63,
+    "legs": 72,
+    "plannedLegs": 72,
+    "failedLegs": 0,
+    "partialLegs": 0,
+    "missingLegs": 0,
+    "smokeLegs": 0
+   }
+  },
   {
    "id": "20261204T031016Z_0d1702e_r47257143486a1",
    "file": "runs/20261204T031016Z_0d1702e_r47257143486a1.json",
