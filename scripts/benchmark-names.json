@@ -945,17 +945,35 @@
             }
           },
           "methods": {
-            "DashFormatRegex": {
+            "DashFormatRegexString": {
               "type": "RegexStringService",
               "note": "Joins the two strings with string.Join(\" - \", …)."
             },
-            "DashFormatArrayPool": {
+            "DashFormatArrayPoolString": {
               "type": "ArrayPoolStringService",
               "note": "Calls ArrayPoolStringService.ToDashFormat on the two strings. Today this is the same string.Join call as the other two variants, so differences are noise."
             },
-            "DashFormatSpanOwner": {
+            "DashFormatSpanOwnerString": {
               "type": "SpanOwnerStringService",
               "note": "Calls SpanOwnerStringService.ToDashFormat on the two strings. Today this is the same string.Join call as the other two variants, so differences are noise."
+            },
+            "DashFormatRegex": {
+              "archived": true,
+              "type": "RegexStringService (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the joined string one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
+            },
+            "DashFormatArrayPool": {
+              "archived": true,
+              "type": "ArrayPoolStringService (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the joined string one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
+            },
+            "DashFormatSpanOwner": {
+              "archived": true,
+              "type": "SpanOwnerStringService (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the joined string one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
             }
           },
           "why": "The single-pair version of the dash join. All three services currently call string.Join, so the spread between rows is a measure of noise."
@@ -1006,17 +1024,35 @@
             }
           },
           "methods": {
-            "LinkFormatRegex": {
+            "LinkFormatRegexString": {
               "type": "Regex",
               "note": "Joins the two strings with \"-\", then removes characters other than letters, digits and spaces with three regular expressions. Keeps the original case."
             },
-            "LinkFormatArrayPool": {
+            "LinkFormatArrayPoolString": {
               "type": "ArrayPool buffer",
               "note": "Writes the lower-case slug into a stack buffer when it fits in 63 chars, otherwise into a char buffer rented from ArrayPool."
             },
-            "LinkFormatSpanOwner": {
+            "LinkFormatSpanOwnerString": {
               "type": "SpanOwner buffer",
               "note": "Writes the lower-case slug into a stack buffer when it fits in 63 chars, otherwise into a SpanOwner<char> buffer from CommunityToolkit.HighPerformance."
+            },
+            "LinkFormatRegex": {
+              "archived": true,
+              "type": "Regex (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the slug one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
+            },
+            "LinkFormatArrayPool": {
+              "archived": true,
+              "type": "ArrayPool buffer (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the slug one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
+            },
+            "LinkFormatSpanOwner": {
+              "archived": true,
+              "type": "SpanOwner buffer (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the slug one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
             }
           },
           "why": "The single-pair version of the slug comparison. Short inputs fit in a stack buffer, longer ones need a pooled one, which is why the string length parameter is there."
@@ -1063,25 +1099,55 @@
             }
           },
           "methods": {
-            "OriginalRandom": {
+            "OriginalRandomString": {
               "type": "Original (string.Create)",
               "note": "Takes 4 random bytes per character and writes the characters with string.Create."
             },
-            "HashSetRandom": {
+            "HashSetRandomString": {
               "type": "StringBuilder, unbiased",
               "note": "Appends characters to a StringBuilder, 128 random bytes at a time, and skips bytes that would make some characters more likely. The HashSet only copies the alphabet."
             },
-            "ArrayPoolRandom": {
+            "ArrayPoolRandomString": {
               "type": "ArrayPool buffer",
               "note": "One random byte per character, written to a stack buffer up to 64 chars, otherwise to a char buffer rented from ArrayPool."
             },
-            "SpanOwnerRandom": {
+            "SpanOwnerRandomString": {
               "type": "SpanOwner buffer",
               "note": "One random byte per character, written to a stack buffer up to 64 chars, otherwise to a SpanOwner<char> buffer from CommunityToolkit.HighPerformance."
             },
-            "CryptoMlkPwger": {
+            "CryptoMlkPwgerString": {
               "type": "MlkPwgen library",
               "note": "Calls PasswordGenerator.Generate from the MlkPwgen package."
+            },
+            "OriginalRandom": {
+              "archived": true,
+              "type": "Original (string.Create) (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the generated string one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
+            },
+            "HashSetRandom": {
+              "archived": true,
+              "type": "StringBuilder, unbiased (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the generated string one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
+            },
+            "ArrayPoolRandom": {
+              "archived": true,
+              "type": "ArrayPool buffer (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the generated string one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
+            },
+            "SpanOwnerRandom": {
+              "archived": true,
+              "type": "SpanOwner buffer (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the generated string one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
+            },
+            "CryptoMlkPwger": {
+              "archived": true,
+              "type": "MlkPwgen library (archive)",
+              "op": "Previous workload",
+              "note": "Archived runs also enumerated the generated string one character at a time through IEnumerable<char> after building it. The current benchmark returns the string."
             }
           },
           "why": "Random tokens and IDs are generated in many request paths. The versions differ in how many random bytes they draw per character, whether they avoid bias, and where they put the buffer, which changes both time and allocations."

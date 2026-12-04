@@ -1,7 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
-using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Order;
 using Benchmarks.String.Services;
 using MlkPwgen;
@@ -15,8 +14,6 @@ namespace Benchmarks.String.Benchmarks;
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory), MarkdownExporterAttribute.GitHub, CsvMeasurementsExporter, ExcludeFromCodeCoverage]
 public class GenerationBenchmarks
 {
-    private readonly Consumer _consumer = new();
-
     /// <summary>
     ///     Parameter for models count.
     ///     **NOTE:** Intentionally left public for BenchmarkDotNet Params.
@@ -28,44 +25,44 @@ public class GenerationBenchmarks
     ///     Gets random string using original method + string.Create.
     /// </summary>
     [Benchmark(Baseline = true)]
-    public void OriginalRandom()
+    public string OriginalRandomString()
     {
-        GenerationService.GetUniqueOriginal(GenSize).Consume(_consumer);
+        return GenerationService.GetUniqueOriginal(GenSize);
     }
 
     /// <summary>
     ///     Gets random string using new method.
     /// </summary>
     [Benchmark]
-    public void HashSetRandom()
+    public string HashSetRandomString()
     {
-        GenerationService.GetUniqueHashSet(GenSize).Consume(_consumer);
+        return GenerationService.GetUniqueHashSet(GenSize);
     }
 
     /// <summary>
     ///     Gets random string using new method with SpanOwner.
     /// </summary>
     [Benchmark]
-    public void SpanOwnerRandom()
+    public string SpanOwnerRandomString()
     {
-        GenerationService.GetUniqueSpanOwner(GenSize).Consume(_consumer);
+        return GenerationService.GetUniqueSpanOwner(GenSize);
     }
 
     /// <summary>
     ///     Gets random string using new method with ArrayPool.
     /// </summary>
     [Benchmark]
-    public void ArrayPoolRandom()
+    public string ArrayPoolRandomString()
     {
-        GenerationService.GetUniqueArrayPool(GenSize).Consume(_consumer);
+        return GenerationService.GetUniqueArrayPool(GenSize);
     }
 
     /// <summary>
     ///     Gets random string using external library created by MlkPwger.
     /// </summary>
     [Benchmark]
-    public void CryptoMlkPwger()
+    public string CryptoMlkPwgerString()
     {
-        PasswordGenerator.Generate(GenSize).Consume(_consumer);
+        return PasswordGenerator.Generate(GenSize);
     }
 }
