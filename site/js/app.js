@@ -789,6 +789,10 @@
    * Built from HTML so it follows the theme, prints and scales; the table below holds the same numbers.
    */
   function compareChart(set, cols, metric, opts) {
+    if (set.archived) {
+      return '<p class="hint">These runs constructed the query without enumerating the sorted output. See <a href="' +
+        href('trends', { s: set.rows[0].suite, metric: metric }) + '">Trends</a> for the full archive.</p>';
+    }
     opts = opts || {};
     var oses = cols.oses, tfms = cols.tfms;
     var barTfm = tfms[tfms.length - 1], tickTfm = tfms.length > 1 ? tfms[0] : null;
@@ -875,7 +879,7 @@
     var max = vals.length ? Math.max.apply(null, vals) : 0;
     var best = {};
     cols.cols.forEach(function (k) {
-      var w = M.pickWinner(set.rows.map(function (c) { return c.cells[k.key] ? M.metricValue(c.cells[k.key], metric) : null; }), set.rows.map(function (c) { return c.key; }));
+      var w = set.archived ? null : M.pickWinner(set.rows.map(function (c) { return c.cells[k.key] ? M.metricValue(c.cells[k.key], metric) : null; }), set.rows.map(function (c) { return c.key; }));
       best[k.key] = w ? w.winners : [];
     });
     var present = cols.cols.filter(function (k) { return set.rows.some(function (c) { return c.cells[k.key]; }); });
@@ -1071,11 +1075,11 @@
    * The per-benchmark detail lives on the Compare page, which shows all six machines in one table.
    */
   function viewPlatforms(p) {
-    var groups = state.latest.groups;
+    var groups = M.platformGroups(state.latest.groups);
     var suites = state.index.suites;
     var metric = pick(p.get('metric'), ['mean', 'alloc'], 'mean');
     var html = '<h1>Runtimes and operating systems</h1>' +
-      '<p class="lead">Each suite on .NET 11 against .NET 10, and each machine against the fastest one. Open a suite on Compare for every benchmark.</p>' +
+      '<p class="lead">Each suite on .NET 11 against .NET 10, and each machine against the fastest one. Summaries exclude archived deferred sort timings, which remain in Compare and Trends.</p>' +
       '<form class="controls" aria-label="Summary options" onsubmit="return false">' +
       sel('metric', 'Measure', [{ value: 'mean', label: 'Time per operation' }, { value: 'alloc', label: 'Memory per operation' }], metric) + '</form>';
     if (!suites.length) return Promise.resolve(html + emptyState('No suites have been recorded yet.'));

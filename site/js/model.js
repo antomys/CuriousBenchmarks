@@ -413,10 +413,40 @@
     return catalog && catalog.suiteTitles && catalog.suiteTitles[suite] ? catalog.suiteTitles[suite] : shortSuite(suite);
   }
 
+  var SORT_SUITE = 'Benchmarks.SortArrayByArray';
+  var SORT_WORKLOADS = [
+    { op: 'Archived: deferred query construction', archived: true,
+      methods: ['OrderV1', 'OrderV1Improved', 'OrderV2'] },
+    { op: 'Order all models without mutating input',
+      methods: ['OrderV1Enumerated', 'OrderV1ImprovedEnumerated', 'OrderV2Enumerated'] },
+    { op: 'Select the first match per reference ID', methods: ['OrderV3', 'OrderV3Improved'] },
+    { op: 'Sort in place with reused input', methods: ['OrderV4'] }
+  ];
+
+  /** Classify historically distinct sort workloads even when the display catalog is unavailable. */
+  function sortWorkload(suite, row) {
+    if (suite !== SORT_SUITE || row.type !== 'SortBenchmarks') return null;
+    return SORT_WORKLOADS.find(function (workload) { return workload.methods.indexOf(row.method) >= 0; }) || null;
+  }
+
+  /** Exclude archived sort measurements from Platforms, including legs containing only archived rows. */
+  function platformGroups(groups) {
+    var active = [];
+    groups.forEach(function (g) {
+      var rows = g.suite !== SORT_SUITE ? g.rows : g.rows.filter(function (r) {
+        var workload = sortWorkload(g.suite, r);
+        return !workload || !workload.archived;
+      });
+      if (rows.length === g.rows.length) active.push(g);
+      else if (rows.length) active.push(Object.assign({}, g, { rows: rows }));
+    });
+    return active;
+  }
+
   /**
    * The comparison matrix of one suite: every benchmark class, its cases grouped into sets that do the same job
    * (same curated op and parameters), and per case the row of every measured (os, tfm) leg.
-   * Returns [{ type, info, sets: [{ op, params, compare, rows: [case] }] }], case = { key, suite, type, method,
+   * Returns [{ type, info, sets: [{ op, params, compare, archived, rows: [case] }] }], case = { key, suite, type, method,
    * params, label, cells: { 'os|tfm': row } }. Sets and rows follow the catalog's method order (source order),
    * parameters ascending, so the same type sits on the same line in every set.
    */
@@ -430,7 +460,14 @@
         cases[k].cells[g.os + '|' + g.tfm] = r;
       });
     });
-    var list = order.map(function (k) { var c = cases[k]; c.label = benchLabel(c, catalog); return c; });
+    var list = order.map(function (k) {
+      var c = cases[k];
+      c.label = benchLabel(c, catalog);
+      var workload = sortWorkload(suite, c);
+      if (workload) c.label.op = workload.op;
+      c.archived = !!(workload && workload.archived);
+      return c;
+    });
     var types = uniq(list.map(function (c) { return c.type; }));
     return types.map(function (t) {
       var tc = list.filter(function (c) { return c.type === t; });
@@ -449,7 +486,7 @@
             .sort(function (a, b) { return rowOrder.indexOf(a.label.type) - rowOrder.indexOf(b.label.type); });
           if (!rows.length) return;
           var h = catalogEntry(catalog, suite, t, rows[0].method);
-          sets.push({ op: op, params: p, compare: h && h.entry.compare ? h.entry.compare : info.compare, rows: rows });
+          sets.push({ op: op, params: p, compare: h && h.entry.compare ? h.entry.compare : info.compare, archived: rows[0].archived, rows: rows });
         });
       });
       return { type: t, info: info, sets: sets };
@@ -812,7 +849,7 @@
     OS_ORDER: OS_ORDER, TFM_ORDER: TFM_ORDER, OS_COLOR: OS_COLOR, TFM_COLOR: TFM_COLOR, PALETTE: PALETTE,
     VERDICT: VERDICT, ALLOC_VERDICT: ALLOC_VERDICT, VERDICT_CODES: VERDICT_CODES, MIN_THRESHOLD_PCT: MIN_THRESHOLD_PCT, isSmokeJob: isSmokeJob,
     safeUrl: safeUrl, sanitizeIndex: sanitizeIndex, sanitizeTrend: sanitizeTrend, splitCaseKey: splitCaseKey,
-    comparableGroups: comparableGroups, pickWinner: pickWinner, ratio: ratio,
+    comparableGroups: comparableGroups, platformGroups: platformGroups, pickWinner: pickWinner, ratio: ratio,
     isNum: isNum, sortOs: sortOs, sortTfm: sortTfm, osLabel: osLabel, tfmLabel: tfmLabel, shortSuite: shortSuite,
     normalize: normalize, caseKey: caseKey, caseLabel: caseLabel, flatten: flatten, uniq: uniq,
     fmtTime: fmtTime, fmtBytes: fmtBytes, fmtPct: fmtPct, fmtSignedTime: fmtSignedTime, fmtSignedBytes: fmtSignedBytes,

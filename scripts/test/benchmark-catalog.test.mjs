@@ -298,3 +298,53 @@ test('"record struct X" is parsed as a type named X', () => {
   const names = parseCSharp('public readonly record struct Pt(int X) { public int A() { return 1; } }\npublic record class Q { }').classes.map(c => c.name);
   assert.deepEqual(names, ['Pt', 'Q']);
 });
+
+
+test('sort comparisons separate full ordering, selection and reused input', () => {
+  const suite = 'Benchmarks.SortArrayByArray';
+  const type = 'SortBenchmarks';
+  const catalog = M.sanitizeCatalog(buildCatalog());
+  const methods = catalog.suites[suite][type].methods;
+  const full = ['OrderV1', 'OrderV1Improved', 'OrderV2'].map(name =>
+    Object.hasOwn(methods, name + 'Enumerated') ? name + 'Enumerated' : name);
+  const selection = ['OrderV3', 'OrderV3Improved'];
+  const inPlace = ['OrderV4'];
+  const rows = [...full, ...selection, ...inPlace].map(method => ({ type, method, params: 'Size=10', mean: 100 }));
+  for (const metadata of [catalog, null]) {
+    const [sort] = M.compareMatrix([{ suite, os: 'ubuntu', tfm: 'net11.0', rows }], suite, metadata);
+    const workloads = Object.fromEntries(sort.sets.map(set => [set.op, set.rows.map(row => row.method).sort()]));
+    assert.deepEqual(workloads, {
+      'Order all models without mutating input': full.slice().sort(),
+      'Select the first match per reference ID': selection,
+      'Sort in place with reused input': inPlace,
+    });
+  }
+});
+
+test('sort comparisons separate archived timings before and during rollout', () => {
+  const suite = 'Benchmarks.SortArrayByArray';
+  const type = 'SortBenchmarks';
+  const params = 'Size=10000';
+  const oldNames = ['OrderV1', 'OrderV1Improved', 'OrderV2'];
+  const currentNames = oldNames.map(name => name + 'Enumerated');
+  const catalog = M.sanitizeCatalog(buildCatalog());
+  const group = (os, tfm, methods) => ({
+    suite, os, tfm, rows: methods.map(method => ({ type, method, params, mean: 100 })),
+  });
+  const old = group('ubuntu', 'net10.0', oldNames);
+  const current = group('windows', 'net11.0', currentNames);
+
+  for (const metadata of [catalog, null]) {
+    for (const rollout of [[old], [current, old]]) {
+      const [sort] = M.compareMatrix(rollout, suite, metadata);
+      const archive = sort.sets.find(set => set.archived);
+      assert.ok(archive, 'historical rows need an unranked archive group');
+      assert.equal(archive.op, 'Archived: deferred query construction');
+      assert.deepEqual(archive.rows.map(row => row.method).sort(), oldNames.slice().sort());
+      assert.ok(archive.rows.every(row => Object.keys(row.cells).join() === 'ubuntu|net10.0'));
+      const active = sort.sets.filter(set => !set.archived).flatMap(set => set.rows);
+      assert.deepEqual(active.map(row => row.method).sort(), rollout.includes(current) ? currentNames.slice().sort() : []);
+      assert.ok(active.every(row => Object.keys(row.cells).join() === 'windows|net11.0'));
+    }
+  }
+});

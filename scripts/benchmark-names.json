@@ -826,7 +826,7 @@
       "classes": {
         "SortBenchmarks": {
           "title": "Sort models by a list of IDs",
-          "about": "Orders an array of models so that their IDs follow the order of a second, shuffled array of IDs.",
+          "about": "Orders an array of models so that their IDs follow the order of a second, shuffled array of IDs. The three methods suffixed Enumerated consume their ordered output and start new trend series. Older OrderV1, OrderV1Improved and OrderV2 results timed deferred-query construction. Compare separates full ordering, first-match selection and in-place sorting with reused input.",
           "compare": "Method",
           "params": {
             "Size": {
@@ -834,15 +834,15 @@
             }
           },
           "methods": {
-            "OrderV1": {
+            "OrderV1Enumerated": {
               "type": "Distinct + ToDictionary, then OrderBy",
               "note": "Builds an ID-to-position dictionary with Distinct, Select and ToDictionary, then sorts with OrderBy on that position."
             },
-            "OrderV1Improved": {
+            "OrderV1ImprovedEnumerated": {
               "type": "Span loop into Dictionary, then OrderBy",
               "note": "Fills a pre-sized ID-to-position dictionary in a span loop, then sorts with OrderBy on that position."
             },
-            "OrderV2": {
+            "OrderV2Enumerated": {
               "type": "OrderBy Array.IndexOf",
               "note": "Sorts with OrderBy, looking up each model's position with Array.IndexOf."
             },
@@ -859,7 +859,7 @@
               "note": "Sorts the array in place with Span.Sort and a comparison that looks up both IDs with IndexOf. The setup runs once, so after the first call it sorts an array that is already in order."
             }
           },
-          "why": "Putting records in the order of a list of IDs (for example after a search returns ranked IDs) is a common chore. The obvious versions are quadratic or call IndexOf for each comparison; a lookup dictionary makes it linear. This shows where that starts to matter."
+          "why": "Putting records in the order of a list of IDs is common after a search returns ranked IDs. The variants compare dictionary lookups, repeated IndexOf calls and explicit search loops. Dictionary lookup reduces the cost of finding each key position."
         }
       }
     },

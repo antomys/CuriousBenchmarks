@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { ingest, parseReport, prune, rebuildAll, loadRunFile, migrateLegacy, safeJoin } from '../ingest.mjs';
 import { verifyArtifacts } from '../verify-bdn.mjs';
 import { resolveOut, buildSite } from '../build-site.mjs';
+import { buildCatalog } from '../benchmark-catalog.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const M = createRequire(import.meta.url)(path.join(ROOT, 'site', 'js', 'model.js'));
@@ -72,6 +73,52 @@ const rowOf = (data, id, suite = 'Benchmarks.A') => runFile(data, id).groups.fin
 function checkSite(data) {
   return execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'check-site.mjs'), '--data', data], { encoding: 'utf8' });
 }
+
+test('enumerated sorts start new baselines and retain the archived trend', () => {
+  const suite = 'Benchmarks.SortArrayByArray';
+  const methods = buildCatalog().suites[suite].SortBenchmarks.methods;
+  const parent = tmp('sort-history');
+  const data = path.join(parent, 'data');
+  const variants = ['OrderV1', 'OrderV1Improved', 'OrderV2'];
+  const params = 'Size=10000';
+  const type = 'SortBenchmarks';
+  const legacyMean = 100;
+  const firstEnumeratedMean = 400;
+  const secondEnumeratedMean = 420;
+  const fixture = (name, names, mean, alloc) => newInput(parent, name, [{
+    suite, tfm: 'net10.0', job: 'short',
+    cases: names.map(method => ({ type, method, params, mean, error: 1, alloc })),
+  }]);
+
+  const archived = fixture('archived', variants, legacyMean, 64);
+  run(data, archived, { runId: 1, ts: '2026-01-01T00:00:00Z' });
+
+  // Use the methods actually discovered in the checkout, so restoring the old
+  // names makes the new measurements compare against the old workload.
+  const names = variants.map(name => methods[name + 'Enumerated'] ? name + 'Enumerated' : name);
+  const firstInput = fixture('first', names, firstEnumeratedMean, 128);
+  const first = run(data, firstInput, { runId: 2, ts: '2026-01-02T00:00:00Z' });
+  const firstRows = runFile(data, first.id).groups[0].rows;
+  assert.equal(firstRows.length, variants.length);
+  for (const row of firstRows) {
+    assert.equal(row.v, 'N', row.method + ' must not compare with the deferred workload');
+    assert.equal(row.prevMean, null);
+  }
+  assert.deepEqual(firstRows.map(row => row.method).sort(), variants.map(name => name + 'Enumerated').sort());
+
+  const next = fixture('next', names, secondEnumeratedMean, 128);
+  const second = run(data, next, { runId: 3, ts: '2026-01-03T00:00:00Z' });
+  const secondRows = runFile(data, second.id).groups[0].rows;
+  assert.equal(secondRows.length, variants.length);
+  assert.ok(secondRows.every(row => row.prevMean === firstEnumeratedMean));
+
+  const trends = JSON.parse(fs.readFileSync(path.join(data, 'trends', suite + '.json'), 'utf8'));
+  const means = method => trends.series[`${type}|${method}|${params}`]['ubuntu|net10.0'].map(point => point[1]);
+  for (const name of variants) {
+    assert.deepEqual(means(name), [legacyMean]);
+    assert.deepEqual(means(name + 'Enumerated'), [firstEnumeratedMean, secondEnumeratedMean]);
+  }
+});
 
 test('a suite whose legs all failed is stored, has an empty trend and passes check-site', () => {
   const base = tmp('failed'); const data = path.join(base, 'data');
