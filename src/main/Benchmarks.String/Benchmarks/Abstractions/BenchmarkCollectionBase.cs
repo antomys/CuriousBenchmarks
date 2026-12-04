@@ -18,6 +18,9 @@ public class BenchmarkCollectionBase
     /// <summary>
     ///     Benchmark <see cref="Consumer" />.
     /// </summary>
+    // Every benchmark runs in its own process and repeats this setup. A fixed seed gives each one the same input.
+    private const int Seed = 20240426;
+
     protected readonly Consumer Consumer = new();
 
     /// <summary>
@@ -47,9 +50,11 @@ public class BenchmarkCollectionBase
         //stackalloc is used when sum of chars is less than 64. So we do generate random bigger that 64 to eliminate this behaviour.
         TestStringArray = IsStack
             ? new Faker<StringsTestModel>()
+                .UseSeed(Seed)
                 .RuleFor(x => x.Values, y => new[] {y.Random.String2(5, 20), y.Random.String2(5, 20)})
                 .Generate(Values)
             : new Faker<StringsTestModel>()
+                .UseSeed(Seed)
                 .RuleFor(x => x.Values, y => new[] {y.Random.String2(65, 100), y.Random.String2(40, 100)})
                 .Generate(Values);
     }

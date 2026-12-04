@@ -7,7 +7,7 @@ public static class EnumerableExtensions
         return sequence.Randomize(Random.Shared);
     }
 
-    private static IList<T> Randomize<T>(this IEnumerable<T> sequence, Random randomNumberGenerator)
+    public static IList<T> Randomize<T>(this IEnumerable<T> sequence, Random randomNumberGenerator)
     {
         if (sequence == null)
         {

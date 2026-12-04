@@ -14,6 +14,9 @@ namespace Benchmarks.String.Benchmarks;
  GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByParams), MarkdownExporterAttribute.GitHub, CsvMeasurementsExporter, RPlotExporter, ExcludeFromCodeCoverage]
 public class ContainsCharBenchmarks
 {
+    // Every benchmark runs in its own process and repeats this setup. A fixed seed gives each one the same input.
+    private const int Seed = 20240426;
+
     private const char ExistingChar = ';';
     private const char NonExistingChar = '-';
     private string _testString = null!;
@@ -24,7 +27,7 @@ public class ContainsCharBenchmarks
     [GlobalSetup]
     public void Setup()
     {
-        var faker = new Faker();
+        var faker = new Faker { Random = new Randomizer(Seed) };
 
         _testString = $"{faker.Random.String2(faker.Random.Int(1, 50))}{ExistingChar}{faker.Random.String2(faker.Random.Int(1, 50))}";
     }
