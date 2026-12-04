@@ -37,6 +37,7 @@ public class AnyLengthBenchmarks
             .RuleFor(testCollections => testCollections.TestList, fakerSetter => fakerSetter.GetList(fake => fake.Random.String2(5, 10), Size))
             .RuleFor(testCollections => testCollections.TestICollection, fakerSetter => fakerSetter.GetCollection(fake => fake.Random.String2(5, 10), Size))
             .RuleFor(testCollections => testCollections.TestIEnumerable, fakerSetter => fakerSetter.GetEnumerable(fake => fake.Random.String2(5, 10), Size))
+            .RuleFor(testCollections => testCollections.TestLazyEnumerable, fakerSetter => fakerSetter.GetLazyEnumerable(fake => fake.Random.String2(5, 10), Size))
             .Generate(1)[0];
 
         _testCollections[1] = new TestCollections();
@@ -113,6 +114,16 @@ public class AnyLengthBenchmarks
     }
 
     /// <summary>
+    ///     Test of 'CountEnumerable' on an iterator sequence, which Count() has to walk to the end.
+    /// </summary>
+    /// <returns>Boolean.</returns>
+    [BenchmarkCategory(Group.CountExists), Benchmark]
+    public bool LazyEnumerableCountExists()
+    {
+        return _testCollections[0].TestLazyEnumerable.CountEnumerable();
+    }
+
+    /// <summary>
     ///     Test of 'AnyArray' when collection is full.
     /// </summary>
     /// <returns>Boolean.</returns>
@@ -150,6 +161,16 @@ public class AnyLengthBenchmarks
     public bool EnumerableAnyExists()
     {
         return _testCollections[0].TestIEnumerable.AnyEnumerable();
+    }
+
+    /// <summary>
+    ///     Test of 'AnyEnumerable' on an iterator sequence, where Any() reads one item.
+    /// </summary>
+    /// <returns>Boolean.</returns>
+    [BenchmarkCategory(Group.AnyExists), Benchmark]
+    public bool LazyEnumerableAnyExists()
+    {
+        return _testCollections[0].TestLazyEnumerable.AnyEnumerable();
     }
 
     /// <summary>

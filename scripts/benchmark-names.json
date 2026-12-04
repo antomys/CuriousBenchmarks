@@ -50,9 +50,14 @@
               "note": "Calls LINQ Any() on an ICollection<T> with items."
             },
             "EnumerableAnyExists": {
-              "type": "IEnumerable<T>",
+              "type": "List<T> as IEnumerable<T>",
               "op": "Any(), has items",
-              "note": "Calls LINQ Any() on an IEnumerable<T> with items."
+              "note": "Calls LINQ Any() on a List<T> with items that is typed as IEnumerable<T>. Any() finds the list's Count property and does not enumerate."
+            },
+            "LazyEnumerableAnyExists": {
+              "type": "Iterator IEnumerable<T>",
+              "op": "Any(), has items",
+              "note": "Calls LINQ Any() on an iterator sequence with items. It has no Count property, so Any() creates an enumerator and reads one item."
             },
             "ArrayCountEmpty": {
               "type": "T[]",
@@ -90,9 +95,14 @@
               "note": "Checks collection.Count > 0 on an ICollection<T> with items."
             },
             "EnumerableCountExists": {
-              "type": "IEnumerable<T>",
+              "type": "List<T> as IEnumerable<T>",
               "op": "Length/Count > 0, has items",
-              "note": "Calls LINQ Count() > 0 on an IEnumerable<T> with items. Count() walks the whole sequence unless it can find a Count property."
+              "note": "Calls LINQ Count() > 0 on a List<T> with items that is typed as IEnumerable<T>. Count() finds the list's Count property and does not enumerate."
+            },
+            "LazyEnumerableCountExists": {
+              "type": "Iterator IEnumerable<T>",
+              "op": "Length/Count > 0, has items",
+              "note": "Calls LINQ Count() > 0 on an iterator sequence with items. It has no Count property, so Count() walks every item."
             },
             "ArrayCountPatternEmpty": {
               "type": "T[]",
@@ -125,7 +135,7 @@
               "note": "Uses the property pattern collection is { Count: > 0 } on an ICollection<T> with items."
             }
           },
-          "why": "Any() is the habit many people reach for, but on a T[], List<T> or ICollection<T> the Length or Count property already holds the answer. This shows what the LINQ call costs on each static type, and how much the IEnumerable<T> case loses when only Count() is available."
+          "why": "Any() is the habit many people reach for, but on a T[], List<T> or ICollection<T> the Length or Count property already holds the answer. This shows what the LINQ call costs on each static type. The IEnumerable<T> rows use a List<T>, where LINQ still finds Count. The iterator rows show what Count() costs when it has to walk the sequence."
         }
       }
     },
