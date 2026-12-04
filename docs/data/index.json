@@ -1,7 +1,7 @@
 {
  "schema": 2,
- "updated": "2026-11-29T17:19:00.714Z",
- "latest": "20261129T162135Z_be82310_r46283560645a1",
+ "updated": "2026-12-04T03:14:30.932Z",
+ "latest": "20261204T031016Z_0d1702e_r47257143486a1",
  "suites": [
   "Benchmarks.CollectionSize",
   "Benchmarks.DynamicPredicateParser",
@@ -17,6 +17,52 @@
   "Benchmarks.String"
  ],
  "runs": [
+  {
+   "id": "20261204T031016Z_0d1702e_r47257143486a1",
+   "file": "runs/20261204T031016Z_0d1702e_r47257143486a1.json",
+   "timestamp": "2026-12-04T03:10:16.000Z",
+   "sha": "0d1702e9a2a47d94545532513c7d8aff92f1100f",
+   "sha7": "0d1702e",
+   "ref": "refs/heads/master",
+   "event": "push",
+   "runId": 47257143486,
+   "runAttempt": 1,
+   "runUrl": "https://github.com/antomys/CuriousBenchmarks/actions/runs/47257143486",
+   "commitUrl": "https://github.com/antomys/CuriousBenchmarks/commit/0d1702e9a2a47d94545532513c7d8aff92f1100f",
+   "job": "short",
+   "smoke": false,
+   "superseded": null,
+   "sample": false,
+   "note": null,
+   "suites": [
+    "Benchmarks.SortArrayByArray"
+   ],
+   "os": [
+    "macos",
+    "ubuntu",
+    "windows"
+   ],
+   "tfms": [
+    "net10.0",
+    "net11.0"
+   ],
+   "counts": {
+    "cases": 72,
+    "regressions": 2,
+    "improvements": 0,
+    "unchanged": 34,
+    "new": 36,
+    "unavailable": 0,
+    "allocRegressions": 0,
+    "allocImprovements": 0,
+    "legs": 6,
+    "plannedLegs": 6,
+    "failedLegs": 0,
+    "partialLegs": 0,
+    "missingLegs": 0,
+    "smokeLegs": 0
+   }
+  },
   {
    "id": "20261129T162135Z_be82310_r46283560645a1",
    "file": "runs/20261129T162135Z_be82310_r46283560645a1.json",
