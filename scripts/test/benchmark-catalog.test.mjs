@@ -235,32 +235,6 @@ test('archived query cards retain the original builder without linking current c
   assert.ok(current.sourcePath);
 });
 
-test('string benchmarks that return their result have new IDs and the old IDs are archived', () => {
-  const suite = 'Benchmarks.String';
-  const types = {
-    GenerationBenchmarks: ['OriginalRandom', 'HashSetRandom', 'SpanOwnerRandom', 'ArrayPoolRandom', 'CryptoMlkPwger'],
-    SingleDashStringBenchmarks: ['DashFormatSpanOwner', 'DashFormatRegex', 'DashFormatArrayPool'],
-    SingleLinkStringBenchmarks: ['LinkFormatSpanOwner', 'LinkFormatRegex', 'LinkFormatArrayPool'],
-  };
-  const built = buildCatalog(undefined, undefined, null).suites[suite];
-  const catalog = M.sanitizeCatalog(buildCatalog());
-  assert.deepEqual(catalog.issues, []);
-  for (const [type, methods] of Object.entries(types)) {
-    for (const archived of methods) {
-      const current = archived + 'String';
-      assert.ok(Object.hasOwn(built[type].methods, current), current + ' is a [Benchmark] method');
-      assert.ok(!Object.hasOwn(built[type].methods, archived), archived + ' is no longer measured');
-      assert.doesNotMatch(built[type].methods[current].code, /\.Consume\(/, current + ' must not enumerate the string');
-      const old = M.catalogEntry(catalog, suite, type, archived).entry;
-      assert.match(old.summary, /one character at a time/);
-      assert.equal(old.sourcePath, null);
-      const now = M.catalogEntry(catalog, suite, type, current).entry;
-      assert.ok(now.sourcePath);
-      assert.notEqual(now.op, old.op, 'archived rows must not share a comparison group with current rows');
-    }
-  }
-});
-
 test('applyNames sets title, facets and note, and puts curated methods first', () => {
   const cat = { suites: { 'Benchmarks.D': { K: { methods: { B: { title: 'B', summary: 'parsed' }, A: { title: 'A' }, Z: { title: 'Z' } } } } } };
   applyNames(cat, { suites: { 'Benchmarks.D': { title: 'Demo', classes: { K: { title: 'Kay', compare: 'Thing', methods: {
@@ -389,6 +363,32 @@ test('sort comparisons separate archived timings before and during rollout', () 
       const active = sort.sets.filter(set => !set.archived).flatMap(set => set.rows);
       assert.deepEqual(active.map(row => row.method).sort(), rollout.includes(current) ? currentNames.slice().sort() : []);
       assert.ok(active.every(row => Object.keys(row.cells).join() === 'windows|net11.0'));
+    }
+  }
+});
+
+test('string benchmarks that return their result have new IDs and the old IDs are archived', () => {
+  const suite = 'Benchmarks.String';
+  const types = {
+    GenerationBenchmarks: ['OriginalRandom', 'HashSetRandom', 'SpanOwnerRandom', 'ArrayPoolRandom', 'CryptoMlkPwger'],
+    SingleDashStringBenchmarks: ['DashFormatSpanOwner', 'DashFormatRegex', 'DashFormatArrayPool'],
+    SingleLinkStringBenchmarks: ['LinkFormatSpanOwner', 'LinkFormatRegex', 'LinkFormatArrayPool'],
+  };
+  const built = buildCatalog(undefined, undefined, null).suites[suite];
+  const catalog = M.sanitizeCatalog(buildCatalog());
+  assert.deepEqual(catalog.issues, []);
+  for (const [type, methods] of Object.entries(types)) {
+    for (const archived of methods) {
+      const current = archived + 'String';
+      assert.ok(Object.hasOwn(built[type].methods, current), current + ' is a [Benchmark] method');
+      assert.ok(!Object.hasOwn(built[type].methods, archived), archived + ' is no longer measured');
+      assert.doesNotMatch(built[type].methods[current].code, /\.Consume\(/, current + ' must not enumerate the string');
+      const old = M.catalogEntry(catalog, suite, type, archived).entry;
+      assert.match(old.summary, /one character at a time/);
+      assert.equal(old.sourcePath, null);
+      const now = M.catalogEntry(catalog, suite, type, current).entry;
+      assert.ok(now.sourcePath);
+      assert.notEqual(now.op, old.op, 'archived rows must not share a comparison group with current rows');
     }
   }
 });
