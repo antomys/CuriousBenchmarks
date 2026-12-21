@@ -21,7 +21,7 @@
     <PackageVersion Include="NetJSON" Version="1.4.7" />
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageVersion Include="PredicateParser" Version="1.0.0" />
-    <PackageVersion Include="protobuf-net" Version="3.4.51" />
+    <PackageVersion Include="protobuf-net" Version="3.4.68" />
     <PackageVersion Include="ServiceStack.Text" Version="10.6.0" />
     <PackageVersion Include="SpanJson" Version="4.2.1" />
     <PackageVersion Include="System.Linq.Dynamic.Core" Version="1.8.1" />
